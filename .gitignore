@@ -1,0 +1,38 @@
+# Never commit game ISOs, disc images, or copyrighted game assets
+*.iso
+*.ISO
+*.bin
+*.BIN
+SLUS_206.44
+ACSL_RND.01
+
+# Build & packaging artifacts
+build/
+dist/
+*.spec
+*.exe
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Generated spoiler logs, tournament packs & user mod backups
+*_spoiler.txt
+*_spoiler.json
+*_spoiler.html
+*_race.txt
+*.bwmod
+*.acslproj.json
+BigWhite_Tournament_Pack/
+ACSL_Tournament_Pack/
+
+# OS / IDE clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

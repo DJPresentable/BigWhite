@@ -1,0 +1,1059 @@
+"""Comprehensive verification suite for BigWhite (Silent Line: Armored Core Editor & Randomizer)."""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import struct
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from acsl_rando.analyzer import hunt_seeds
+from acsl_rando.hints import HIDDEN_PART_HINTS, UNLOCK_3030_HINTS
+from acsl_rando.iso_bnd import (
+    ELF_VA_TO_FOFF_DELTA,
+    EXPECTED_ELF_NAME,
+    PATCHED_ELF_NAME,
+    SECTOR_SIZE,
+    SilentLineIso,
+    copy_and_patch_iso,
+)
+from acsl_rando.logic import (
+    _CURATED_BURIED_GODS,
+    OP_INTENSIFY_KEY,
+    RandomizerConfig,
+    _is_legal_starter,
+    randomize_game,
+)
+from acsl_rando.mips_patch import (
+    HOOK_REGISTER_REWARD_VA,
+    HOOK_STARTER_STASH_VA,
+    HOOK_VM_PICKUP_VA,
+    ORIG_REG_REWARD_SITE_VA,
+    ORIG_STARTER_INIT_RET_VA,
+    ORIG_VM_PICKUP_SITE_VA,
+    REMAP_TABLE_VA,
+    STASH_TABLE_VA,
+    build_patches,
+)
+from acsl_rando.paint import generate_paint_bytes
+import threading
+import urllib.request
+
+from acsl_rando.difficulty import apply_difficulty_preset
+from acsl_rando.html_spoiler import format_html_spoiler
+from acsl_rando.pack import generate_tournament_pack
+from acsl_rando.project import ModProject, compile_project
+from acsl_rando.studio_server import StudioSession, build_compiled_iso, make_studio_server
+from acsl_rando.parts_db import (
+    ARENA_BIO_BND_START,
+    ARENA_LADDER_COUNT,
+    BALLISTICS_MODES,
+    BND_ARENA_ROSTER_ID,
+    BND_CATALOG_3026_ID,
+    BND_CATALOG_ID,
+    BND_MAIL_ID,
+    BND_STARTER_ALT_ID,
+    BND_STARTER_ID,
+    BND_UNLOCK_ID,
+    ECONOMY_MODES,
+    FCS_CHAOS_MODES,
+    MAIL_COUNT,
+    MAIL_RECORD_SIZE,
+    MANUFACTURERS,
+    MODE_PRESETS,
+    NAME_TAG_MODES,
+    PAINT_THEMES,
+    PHYSICS_MODES,
+    POVERTY_EXTRA_SLOT_CAP,
+    SHOP_CURVES,
+    SHOP_TIER_BUF_SIZE,
+    SHOP_TIER_PACES,
+    SHOP_TIER_VAS,
+    STARTER_ARCHETYPES,
+    STARTER_LEG_TYPES,
+    WEAPON_SHUFFLE_MODES,
+    encode_shop_tier_table,
+    load_database_from_iso,
+    parse_shop_tier_table,
+)
+from acsl_rando.preset_code import (
+    decode_preset_code,
+    decode_project_code,
+    encode_preset_code,
+    encode_project_code,
+)
+from acsl_rando.presets import apply_mode_preset
+from acsl_rando.spoiler import format_spoiler, write_json_spoiler, write_race_manifest
+
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_ISO_FILENAME = "Silent Line - Armored Core (USA).iso"
+_ISO_CANDIDATES = (
+    os.path.join(_REPO_ROOT, _ISO_FILENAME),
+    os.path.join(os.path.dirname(_REPO_ROOT), _ISO_FILENAME),
+    os.path.join(os.path.dirname(os.path.dirname(_REPO_ROOT)), _ISO_FILENAME),
+)
+ISO_PATH = os.environ.get("ACSL_ISO_PATH") or next(
+    (p for p in _ISO_CANDIDATES if os.path.isfile(p)),
+    _ISO_CANDIDATES[-1],
+)
+CLASSIC_EXE_PATH = os.environ.get("ACSL_CLASSIC_EXE_PATH", "")
+
+
+def test_database_and_oth_extraction():
+    db = load_database_from_iso(ISO_PATH)
+    assert len(db.parts_by_key) == 428
+    assert len(db.arena_ac_bnds) == 53, f"Expected 53 Arena ACs, got {len(db.arena_ac_bnds)}"
+    assert len(db.mission_ac_bnds) == 31, f"Expected 31 Mission ACs, got {len(db.mission_ac_bnds)}"
+    assert len(UNLOCK_3030_HINTS) == 27 and len(HIDDEN_PART_HINTS) == 67
+
+    by_name = {p.name: p for p in db.parts_by_key.values()}
+    assert by_name["CCM-00-STO"].core_op_slots == 12
+    assert by_name["CCH-0V-IKS"].core_op_slots == 10
+    assert by_name["OP-INTENSIFY"].op_slot_cost == 1
+    assert by_name["OP-E-LAP"].op_slot_cost == 6
+    assert by_name["CWG-RF-160"].weapon_ammo == 160 and by_name["CWG-RF-160"].weapon_damage == 350
+    assert by_name["MWG-KARASAWA"].weapon_ammo == 50 and by_name["MWG-KARASAWA"].weapon_damage == 1600
+    assert by_name["MLB-MOONLIGHT"].blade_en_drain == 2100
+    assert by_name["CBT-00-UN1"].boost_power == 9800 and by_name["CBT-00-UN1"].boost_drain == 4340
+    assert by_name["CLM-01-EDF"].move_speed == 280
+    assert by_name["CGP-ROZ"].manufacturer == "crest"
+    assert by_name["MWG-KARASAWA"].manufacturer == "mirage"
+    assert by_name["KGP-ZXV1"].manufacturer == "kisaragi"
+    assert by_name["RGI-KD99"].manufacturer == "kisaragi"
+
+    print("[PASS] Database extraction: 428 parts, 53 Arena ACs, 31 Mission ACs, and OTH offsets verified")
+    return db
+
+
+def test_preset_codes():
+    cfg = RandomizerConfig(
+        seed="WILD_PRESET_99",
+        en_margin=1400,
+        shop_curve="starved",
+        shuffle_unlock_modes=True,
+        fast_unlocks=True,
+        starter_stash_count=6,
+        start_with_opi=True,
+        starter_archetype="blade_dancer",
+        manufacturer="crest",
+        paint_theme="eva01",
+        frame_chaos="wild",
+        weapon_chaos="absurd",
+        ammo_mode="chaos",
+        economy_mode="poverty_chaos",
+        op_slot_mode="chaos",
+        randomize_arena_acs=True,
+        randomize_arena_paint=True,
+        randomize_mission_acs=True,
+        no_spoiler=True,
+        json_spoiler=True,
+    )
+    code = encode_preset_code(cfg)
+    assert code.startswith("ACSLU3-")
+    decoded = decode_preset_code(code)
+    assert decoded == cfg
+    # Legacy ACSLW2-... compatibility check
+    legacy_code = "ACSLW2-" + code[len("ACSLU3-"):]
+    assert decode_preset_code(legacy_code) == cfg
+    print(f"[PASS] Preset code round-trip + legacy ACSLW2 compat verified ({len(code)} chars)")
+
+
+def test_shop_curves_and_stash(db):
+    all_keys = set(db.parts_by_key.keys())
+    for curve in SHOP_CURVES:
+        for rsq in (False, True):
+            res = randomize_game(
+                db,
+                RandomizerConfig(
+                    seed=f"CURVE_{curve}_{rsq}",
+                    shop_curve=curve,
+                    respect_shop_quantities=rsq,
+                    starter_stash_count=8,
+                    start_with_opi=True,
+                    op_intensify_hidden_only=True,
+                ),
+            )
+            ac = res.starter_ac
+            sk = {p.key for p in ac.equipped_parts}
+            st_k = {p.key for p in res.starter_stash}
+            assert len(res.starter_stash) == 9  # 1 OP-INTENSIFY + 8 random stash
+            assert OP_INTENSIFY_KEY in st_k
+            assert not (sk & st_k)
+
+            t0k = {p.key for p in res.shop_tiers[0]}
+            t1k = {p.key for p in res.shop_tiers[1]}
+            t2k = {p.key for p in res.shop_tiers[2]}
+            uk = {p.key for _, p in res.unlock_3030_map}
+            hk = {p.key for _, p in res.hidden_map}
+            e2nd = {p.key for p in (ac.r_back, ac.l_back) if p is not None and p.is_single_back}
+            assert (sk & t0k) == e2nd
+            assert not (st_k & (t0k | t1k | t2k | uk | hk))
+            six = [sk | st_k, t0k - e2nd, t1k, t2k, uk, hk]
+            assert sum(len(s) for s in six) == 428 and set().union(*six) == all_keys
+            for t in res.shop_tiers:
+                assert len(encode_shop_tier_table([p.key for p in t])) == SHOP_TIER_BUF_SIZE
+    print("[PASS] All 4 --shop-curve modes + Starter Stash (up to 9 parts) + 428 uniqueness verified")
+
+
+def test_archetypes_manufacturers_and_legs(db):
+    for arch in STARTER_ARCHETYPES:
+        for i in range(5):
+            res = randomize_game(
+                db,
+                RandomizerConfig(
+                    seed=f"ARCH_{arch}_{i}",
+                    starter_archetype=arch,
+                    randomize_starter_extras=(arch == "full_arsenal"),
+                ),
+            )
+            ac = res.starter_ac
+            assert _is_legal_starter(ac, 1200, require_lockon_weapon=False, archetype=arch)
+            if arch == "oops_all_rockets":
+                assert ac.lockon_firearm_count == 0 and ac.weapon_count >= 2
+            elif arch == "one_gun_wonder":
+                assert ac.weapon_count == 1
+            elif arch == "blade_dancer":
+                assert ac.l_arm is not None and ac.l_arm.cat == 12 and ac.l_arm.sub == 1
+            elif arch == "glass_cannon":
+                assert ac.total_ap <= 8300
+            elif arch == "juggernaut":
+                assert ac.total_ap >= 9000
+            elif arch == "full_arsenal":
+                assert ac.inside is not None and ac.extension is not None
+
+    for mfg in MANUFACTURERS:
+        for i in range(5):
+            res = randomize_game(db, RandomizerConfig(seed=f"MFG_{mfg}_{i}", manufacturer=mfg))
+            assert _is_legal_starter(res.starter_ac, 1200)
+
+    for leg_p in STARTER_LEG_TYPES:
+        res = randomize_game(db, RandomizerConfig(seed=f"LEGS_{leg_p}", starter_leg_type=leg_p))
+        assert res.starter_ac.legs.matches_leg_preset(leg_p)
+
+    print("[PASS] All 7 starter archetypes, 4 manufacturers, and 9 leg presets verified")
+
+
+def test_chaos_economies_and_paints(db):
+    # Test all 50 chaos seeds with mild/wild/absurd + ammo chaos + op slot chaos
+    for lvl in ("mild", "wild", "absurd"):
+        for i in range(15):
+            res = randomize_game(
+                db,
+                RandomizerConfig(
+                    seed=f"CHAOS_{lvl}_{i}",
+                    frame_chaos=lvl,
+                    weapon_chaos=lvl,
+                    ammo_mode="chaos",
+                    op_slot_mode="chaos",
+                ),
+            )
+            ac = res.starter_ac
+            assert _is_legal_starter(ac, 1200)
+            assert len(res.stat_highlights) > 0
+            # Verify no conflicting offsets in stat_sub_patches
+            for bid, lst in res.stat_sub_patches.items():
+                offs = [o for o, _, _ in lst]
+                assert len(offs) == len(set(offs)), f"Duplicate offset in BND {bid}"
+            # Verify clamp invariants
+            for p in res.effective_parts.values():
+                if p.cat <= 12:
+                    assert 10 <= p.weight <= 6500
+                if p.cat in (0, 1, 2, 3):
+                    assert 300 <= p.ap <= 9000
+                if p.cat == 6:
+                    assert 5200 <= p.en_output <= 18000
+                if p.cat == 1:
+                    assert 6 <= p.core_op_slots <= 20
+                if p.cat == 13:
+                    assert 1 <= p.op_slot_cost <= 5
+                if p.weapon_block_rel >= 0 and p.weapon_reload > 0:
+                    assert 2 <= p.weapon_reload <= 250
+
+    for econ in ECONOMY_MODES:
+        res = randomize_game(db, RandomizerConfig(seed="ECON_TEST", economy_mode=econ))
+        ac = res.starter_ac
+        if econ == "vanilla":
+            assert res.price_overrides == {}
+        elif econ in ("poverty", "poverty_chaos"):
+            for slot_idx, part in ac.equipped_slot_parts:
+                cap = db.vanilla_starter_slot_prices.get(slot_idx, POVERTY_EXTRA_SLOT_CAP)
+                assert res.price_overrides.get(part.key, part.price) == min(part.price, cap) <= part.price
+        elif econ == "dollar_store":
+            assert all(v >= 500 or v == 0 for v in res.price_overrides.values())
+
+    rng = random.Random(42)
+    for theme in PAINT_THEMES:
+        blk = generate_paint_bytes(theme, rng)
+        if theme == "vanilla":
+            assert blk is None
+        else:
+            assert blk is not None and len(blk) == 80
+
+    print("[PASS] Stat/Weapon/Ammo/OpSlot Chaos, 6 Economy modes, and 10 Paint themes verified")
+
+
+def test_plando_arena_hunter_and_race(db):
+    # Plandomizer JSON test
+    plando_obj = {
+        "starter": {
+            "head": "CHD-SKYEYE",
+            "r_arm": "MWG-KARASAWA",
+        },
+        "starter_stash": ["CGP-ROZ"],
+        "tier0": ["MBT-NI/GULL"],
+        "tier2": ["MLB-MOONLIGHT"],
+        "unlock_3030": {"31": "MGP-VE905"},
+        "hidden": {"MHD-MX/BEE": "OP-INTENSIFY"},
+    }
+    with tempfile.TemporaryDirectory() as td:
+        p_path = os.path.join(td, "test_plando.json")
+        with open(p_path, "w", encoding="utf-8") as f:
+            json.dump(plando_obj, f)
+
+        res = randomize_game(db, RandomizerConfig(seed="PLANDO_SEED", plando_path=p_path))
+        assert res.starter_ac.head.name == "CHD-SKYEYE"
+        assert res.starter_ac.r_arm.name == "MWG-KARASAWA"
+        assert [p.name for p in res.starter_stash] == ["CGP-ROZ"]
+        assert any(p.name == "MBT-NI/GULL" for p in res.shop_tiers[0])
+        assert any(p.name == "MLB-MOONLIGHT" for p in res.shop_tiers[2])
+        assert any(s.record_index == 31 and p.name == "MGP-VE905" for s, p in res.unlock_3030_map)
+        assert any(op.name == "MHD-MX/BEE" and np.name == "OP-INTENSIFY" for op, np in res.hidden_map)
+
+        # Race manifest & JSON export checks
+        race_txt = os.path.join(td, "race.txt")
+        json_p = os.path.join(td, "spoiler.json")
+        write_race_manifest(race_txt, res)
+        write_json_spoiler(json_p, db, res)
+        r_content = open(race_txt, encoding="utf-8").read()
+        assert "RACE VERIFICATION MANIFEST" in r_content
+        assert "MWG-KARASAWA" not in r_content and "OP-INTENSIFY" not in r_content
+        j_data = json.load(open(json_p, encoding="utf-8"))
+        assert j_data["difficulty"]["score"] == res.difficulty.score
+
+    # Seed Hunter check
+    hard_res, hard_rep = hunt_seeds(db, RandomizerConfig(shop_curve="starved"), mode="hardest", trials=30)
+    easy_res, easy_rep = hunt_seeds(db, RandomizerConfig(shop_curve="open"), mode="easiest", trials=30)
+    assert hard_rep.score > easy_rep.score
+
+    # Arena + Mission AC Shuffling
+    opp_res = randomize_game(
+        db,
+        RandomizerConfig(
+            seed="ARENA_MISSION_TEST",
+            randomize_arena_acs=True,
+            randomize_arena_paint=True,
+            randomize_mission_acs=True,
+        ),
+    )
+    assert len(opp_res.arena_ladder_order) == ARENA_LADDER_COUNT
+    assert len(opp_res.arena_ac_overrides) == 53
+    assert len(opp_res.mission_ac_overrides) == 31
+    for _bid, (donor_hdr, paint, donor_bid) in opp_res.arena_ac_overrides.items():
+        assert len(paint) == 80
+        if donor_hdr is not None:
+            assert donor_hdr == db.raw_opponent_ac_headers[donor_bid]
+    for _bid, (donor_hdr, paint, donor_bid) in opp_res.mission_ac_overrides.items():
+        assert len(paint) == 80 and donor_hdr == db.raw_opponent_ac_headers[donor_bid]
+
+    print(f"[PASS] Plando, Race Mode, JSON Spoiler, Seed Hunter ({hard_rep.score} vs {easy_rep.score}), and 53+31 Opponent ACs verified")
+
+
+def test_curated_challenge_seed(db):
+    seed = os.environ.get("BIGWHITE_CURATED_SEED", "").strip()
+    if not seed:
+        print("[SKIP] Curated challenge seed test (set BIGWHITE_CURATED_SEED to verify)")
+        return
+    res = randomize_game(db, RandomizerConfig(seed=seed, poverty_mode=True))
+    res_lower = randomize_game(db, RandomizerConfig(seed=seed.lower(), poverty_mode=True))
+    assert res_lower.starter_ac.slots == res.starter_ac.slots
+    ac = res.starter_ac
+    assert _is_legal_starter(ac, 1200)
+    assert ac.head.name == "MHD-MX/BEE" and ac.core.name == "MCM-MX/002"
+    assert ac.arms.name == "CAH-67-BOLD" and ac.legs.name == "MLM-MM/ORDER"
+    assert ac.radiator.name == "RGI-KD99"
+    assert ac.total_ap == 8458 and ac.en_surplus == 1249
+    assert sum(res.price_overrides.get(p.key, p.price) for p in ac.equipped_parts) == 217_400
+    assert not (_CURATED_BURIED_GODS & ({p.name for p in ac.equipped_parts} | {p.name for p in res.shop_tiers[0]} | {p.name for p in res.shop_tiers[1]}))
+    print(f"[PASS] Curated challenge seed verified (Difficulty: {res.difficulty.score}/100 {res.difficulty.tier_label})")
+
+
+def test_mega_end_to_end_iso_patch(db):
+    clean_stat = os.stat(ISO_PATH)
+    classic_stat = os.stat(CLASSIC_EXE_PATH) if os.path.isfile(CLASSIC_EXE_PATH) else None
+
+    cfg = RandomizerConfig(
+        seed="MEGA_WILD_E2E",
+        shop_curve="open",
+        shuffle_unlock_modes=True,
+        fast_unlocks=True,
+        starter_stash_count=5,
+        start_with_opi=True,
+        randomize_starter_extras=True,
+        paint_theme="nineball",
+        frame_chaos="wild",
+        weapon_chaos="wild",
+        ammo_mode="chaos",
+        economy_mode="poverty_chaos",
+        op_slot_mode="chaos",
+        randomize_arena_acs=True,
+        randomize_arena_paint=True,
+        randomize_mission_acs=True,
+        json_spoiler=True,
+    )
+    res = randomize_game(db, cfg)
+    spoiler_txt = format_spoiler(db, res)
+    assert "BIGWHITE SPOILER LOG" in spoiler_txt
+    assert "STARTING GARAGE STASH" in spoiler_txt
+    assert "STAT & WEAPON CHAOS HIGHLIGHTS" in spoiler_txt
+    assert "SHUFFLED ARENA LADDER" in spoiler_txt
+    assert "MISSION ENEMY ACs (31 ACs modified)" in spoiler_txt
+
+    unlock_pairs = [(s.record_index, p) for s, p in res.unlock_3030_map]
+    elf_patches, bnd_patches, bnd_sub_patches = build_patches(
+        db=db,
+        starter_slots=res.starter_ac.slots,
+        shop_tiers=res.shop_tiers,
+        unlock_3030_map=unlock_pairs,
+        hidden_map=res.hidden_map,
+        price_overrides=res.price_overrides,
+        starter_stash=res.starter_stash,
+        starter_paint=res.starter_paint,
+        unlock_3030_modes=res.unlock_3030_modes,
+        fast_unlocks=res.config.fast_unlocks,
+        stat_sub_patches=res.stat_sub_patches,
+        arena_ac_overrides=res.arena_ac_overrides,
+        mission_ac_overrides=res.mission_ac_overrides,
+        arena_bio_overrides=res.arena_bio_overrides,
+        name_overrides=res.name_overrides,
+    )
+
+    with tempfile.TemporaryDirectory() as td:
+        out_iso = os.path.join(td, "mega_wild.iso")
+        out_sz, patched_bytes = copy_and_patch_iso(
+            input_iso_path=ISO_PATH,
+            output_iso_path=out_iso,
+            elf_patches=elf_patches,
+            bnd_patches=bnd_patches,
+            bnd_sub_patches=bnd_sub_patches,
+        )
+        assert out_sz == clean_stat.st_size and patched_bytes > 0
+
+        with SilentLineIso(out_iso) as piso:
+            pelf = piso.read_elf()
+            for ti, tier_va in enumerate(SHOP_TIER_VAS):
+                assert sorted(parse_shop_tier_table(pelf, tier_va)) == sorted(p.key for p in res.shop_tiers[ti])
+
+            # Verify remap table & all 3 hooks including Starter Stash hook
+            rt_fo = REMAP_TABLE_VA - ELF_VA_TO_FOFF_DELTA
+            assert pelf[rt_fo + len(res.hidden_map) * 4: rt_fo + (len(res.hidden_map) + 1) * 4] == b"\xFF\xFF\xFF\xFF"
+            st_fo = STASH_TABLE_VA - ELF_VA_TO_FOFF_DELTA
+            for idx, sp in enumerate(res.starter_stash):
+                sc, spi, scnt, s0 = struct.unpack_from("4B", pelf, st_fo + idx * 4)
+                assert (sc, spi) == sp.key and scnt == (2 if sp.is_single_back else 1) and s0 == 0
+            assert pelf[st_fo + len(res.starter_stash) * 4: st_fo + (len(res.starter_stash) + 1) * 4] == b"\xFF\xFF\xFF\xFF"
+
+            for site_va, hook_va in (
+                (ORIG_VM_PICKUP_SITE_VA, HOOK_VM_PICKUP_VA),
+                (ORIG_REG_REWARD_SITE_VA, HOOK_REGISTER_REWARD_VA),
+                (ORIG_STARTER_INIT_RET_VA, HOOK_STARTER_STASH_VA),
+            ):
+                j_op, nop_op = struct.unpack_from("<2I", pelf, site_va - ELF_VA_TO_FOFF_DELTA)
+                assert j_op == ((2 << 26) | (hook_va >> 2)) and nop_op == 0
+
+            # Starter AC slots & Nine-Ball paint
+            for bid in (BND_STARTER_ID, BND_STARTER_ALT_ID):
+                pb = piso.read_bnd(bid)
+                assert list(struct.unpack_from("<14H", pb, 0)) == res.starter_ac.slots
+                assert pb[0x20:0x70] == res.starter_paint
+
+            # ID=3030 parts, modes, and fast-unlock counts
+            pb3030 = piso.read_bnd(BND_UNLOCK_ID)
+            for slot, new_p in res.unlock_3030_map:
+                off = slot.record_index * 0x40
+                assert pb3030[off + 2] == new_p.cat + 1
+                assert pb3030[off + 3] == new_p.pidx
+                assert pb3030[off + 4] == res.unlock_3030_modes[slot.record_index]
+            assert pb3030[32 * 0x40 + 32] == 1 and pb3030[35 * 0x40 + 32] == 10
+            assert pb3030[47 * 0x40 + 36] == 5 and pb3030[48 * 0x40 + 40] == 4 and pb3030[49 * 0x40 + 44] == 3
+
+            # Arena & Mission opponent ACs
+            for ov_map in (res.arena_ac_overrides, res.mission_ac_overrides):
+                for bid, (donor_hdr, opp_paint, donor_bid) in ov_map.items():
+                    hdr = piso.read_bnd_slice(bid, 0, 0x80)
+                    if donor_hdr is not None:
+                        assert donor_hdr == db.raw_opponent_ac_headers[donor_bid]
+                        assert hdr[:0x20] == donor_hdr[:0x20]
+                        assert hdr[0x70:0x80] == donor_hdr[0x70:0x80]
+                    assert hdr[0x20:0x70] == opp_paint
+
+        # Reload FULL 428-part database from patched ISO and compare EVERY modified stat!
+        reloaded = load_database_from_iso(out_iso)
+        assert len(reloaded.parts_by_key) == 428
+        for k, exp in res.effective_parts.items():
+            got = reloaded.parts_by_key[k]
+            assert got.price == res.price_overrides.get(k, exp.price)
+            assert got.weight == exp.weight and got.en_drain == exp.en_drain
+            assert got.ap == exp.ap and got.max_weight == exp.max_weight and got.max_leg_weight == exp.max_leg_weight
+            assert got.en_output == exp.en_output and got.cooling == exp.cooling
+            assert got.boost_power == exp.boost_power and got.move_speed == exp.move_speed
+            assert got.core_op_slots == exp.core_op_slots and got.op_slot_cost == exp.op_slot_cost
+            assert got.weapon_damage == exp.weapon_damage and got.weapon_ammo == exp.weapon_ammo
+            assert got.weapon_reload == exp.weapon_reload and got.weapon_heat == exp.weapon_heat
+
+    after_clean = os.stat(ISO_PATH)
+    assert after_clean.st_size == clean_stat.st_size and after_clean.st_mtime_ns == clean_stat.st_mtime_ns
+    if classic_stat is not None:
+        after_classic = os.stat(CLASSIC_EXE_PATH)
+        assert after_classic.st_size == classic_stat.st_size and after_classic.st_mtime_ns == classic_stat.st_mtime_ns
+
+    print(f"[PASS] MEGA Wild compat E2E ISO + 428-part reload verified ({patched_bytes} bytes patched)")
+
+
+def test_ultra_fcs_ballistics_physics_wpnshuffle_nametags(db):
+    # 1. FCS Chaos (all modes including god_fcs)
+    for fcs_m in FCS_CHAOS_MODES:
+        res = randomize_game(db, RandomizerConfig(seed=f"FCS_{fcs_m}", fcs_chaos=fcs_m))
+        fcs_parts = [p for p in res.effective_parts.values() if p.cat == 5]
+        assert len(fcs_parts) == 12
+        for fp in fcs_parts:
+            if fcs_m == "god_fcs":
+                assert fp.fcs_max_lock == 12 and fp.fcs_lock_speed == 1
+                assert fp.fcs_sight_w == 85 and fp.fcs_sight_h == 70
+                assert abs(fp.fcs_lock_range - 1500.0) < 1e-3
+            elif fcs_m != "off":
+                assert 1 <= fp.fcs_max_lock <= 12
+                assert 1 <= fp.fcs_lock_speed <= 15
+                assert 15 <= fp.fcs_sight_w <= 90 and 15 <= fp.fcs_sight_h <= 75
+                assert 200.0 <= fp.fcs_lock_range <= 1800.0
+
+    # 2. Weapon Musical Chairs (within_cat & full_chaos)
+    for ws in WEAPON_SHUFFLE_MODES:
+        res = randomize_game(db, RandomizerConfig(seed=f"WSHUF_{ws}", weapon_stat_shuffle=ws))
+        if ws == "off":
+            assert res.weapon_shuffle_map == {}
+        else:
+            assert len(res.weapon_shuffle_map) >= 100
+
+    # 3. Ballistics Chaos + Hitscan (zeros must remain 0.0 on floating mines)
+    for bm in BALLISTICS_MODES:
+        res = randomize_game(db, RandomizerConfig(seed=f"BAL_{bm}", ballistics_mode=bm))
+        fm = [p for p in res.effective_parts.values() if p.name == "CWI-FM-50"][0]
+        assert fm.weapon_range == 0.0
+        kar = [p for p in res.effective_parts.values() if p.name == "MWG-KARASAWA"][0]
+        if bm == "hitscan":
+            assert abs(kar.weapon_velocity - 9.0 * 2.5) < 1e-3
+            assert abs(kar.weapon_range - 550.0 * 1.6) < 1e-3
+
+    # 4. Physics Modes + EO Core ob_en_drain == 0 preservation
+    for pm in PHYSICS_MODES:
+        res = randomize_game(db, RandomizerConfig(seed=f"PHY_{pm}", physics_mode=pm))
+        for p in res.effective_parts.values():
+            orig = db.parts_by_key[p.key]
+            if p.cat == 1 and orig.ob_en_drain == 0:
+                assert p.ob_en_drain == 0
+        if pm == "for_answer_turbo":
+            leg_orig = [p for p in db.parts_by_cat[3]][0]
+            leg_now = res.effective_parts[leg_orig.key]
+            assert leg_now.move_speed > leg_orig.move_speed
+
+    # 5. In-Game Name Tags (stat_grades & mystery)
+    for nt in ("stat_grades", "mystery"):
+        res = randomize_game(
+            db,
+            RandomizerConfig(
+                seed=f"NT_{nt}",
+                frame_chaos="wild",
+                weapon_chaos="wild",
+                name_tag_mode=nt,
+            ),
+        )
+        assert len(res.name_overrides) > 50
+        for _k, tag in res.name_overrides.items():
+            assert 3 <= len(tag) <= 13 and tag.isascii()
+
+    print("[PASS] Ultra FCS Chaos, Musical Chairs, Ballistics, Physics Presets, and Name Tags verified")
+
+
+def test_ultra_presets_packs_and_html_spoiler(db):
+    for mp in MODE_PRESETS:
+        cfg = apply_mode_preset(RandomizerConfig(seed=f"PRE_{mp}"), mp)
+        res = randomize_game(db, cfg)
+        assert _is_legal_starter(res.starter_ac, cfg.en_margin, require_lockon_weapon=cfg.require_lockon_weapon, archetype=cfg.starter_archetype)
+
+    cfg = apply_mode_preset(RandomizerConfig(seed="HTML_TRACKER_TEST"), "musical_chairs")
+    res = randomize_game(db, cfg)
+    html_str = format_html_spoiler(db, res)
+    assert "Silent Line: Armored Core" in html_str and "localStorage" in html_str
+    assert "ACSLU3-" in html_str
+
+    with tempfile.TemporaryDirectory() as td:
+        csv_p, html_p = generate_tournament_pack(db, cfg, count=4, out_dir=td, prefix="CUP", include_spoilers=False)
+        assert os.path.isfile(csv_p) and os.path.isfile(html_p)
+        csv_lines = open(csv_p, encoding="utf-8").read().strip().splitlines()
+        assert len(csv_lines) == 5  # header + 4 seeds
+        assert "CUP-01-" in csv_lines[1]
+
+    print("[PASS] 8 Mode Presets, Dark-Mode HTML Tracker, and Tournament Pack generator verified")
+
+
+def test_ultra_mega_end_to_end_iso_patch(db):
+    clean_stat = os.stat(ISO_PATH)
+    classic_stat = os.stat(CLASSIC_EXE_PATH) if os.path.isfile(CLASSIC_EXE_PATH) else None
+
+    cfg = RandomizerConfig(
+        seed="ULTRA_OMEGA_E2E",
+        shop_curve="balanced",
+        shop_tier_pace="fast",
+        shuffle_unlock_modes=True,
+        fast_unlocks=True,
+        starter_stash_count=6,
+        start_with_opi=True,
+        paint_theme="cyberpunk",
+        frame_chaos="wild",
+        weapon_chaos="wild",
+        fcs_chaos="wild",
+        weapon_stat_shuffle="full_chaos",
+        ballistics_mode="hitscan",
+        physics_mode="for_answer_turbo",
+        name_tag_mode="stat_grades",
+        economy_mode="chaos_prices",
+        op_slot_mode="chaos",
+        randomize_arena_acs=True,
+        randomize_arena_paint=True,
+        randomize_mission_acs=True,
+        shuffle_arena_ranks=True,
+    )
+    res = randomize_game(db, cfg)
+    assert len(res.arena_ladder_order) == ARENA_LADDER_COUNT
+
+    unlock_pairs = [(s.record_index, p) for s, p in res.unlock_3030_map]
+    elf_patches, bnd_patches, bnd_sub_patches = build_patches(
+        db=db,
+        starter_slots=res.starter_ac.slots,
+        shop_tiers=res.shop_tiers,
+        unlock_3030_map=unlock_pairs,
+        hidden_map=res.hidden_map,
+        price_overrides=res.price_overrides,
+        starter_stash=res.starter_stash,
+        starter_paint=res.starter_paint,
+        unlock_3030_modes=res.unlock_3030_modes,
+        fast_unlocks=res.config.fast_unlocks,
+        stat_sub_patches=res.stat_sub_patches,
+        arena_ac_overrides=res.arena_ac_overrides,
+        mission_ac_overrides=res.mission_ac_overrides,
+        shop_tier_pace=res.config.shop_tier_pace,
+        arena_ladder_order=res.arena_ladder_order,
+        arena_bio_overrides=res.arena_bio_overrides,
+        name_overrides=res.name_overrides,
+    )
+
+    with tempfile.TemporaryDirectory() as td:
+        out_iso = os.path.join(td, "ultra_omega.iso")
+        out_sz, patched_bytes = copy_and_patch_iso(
+            input_iso_path=ISO_PATH,
+            output_iso_path=out_iso,
+            elf_patches=elf_patches,
+            bnd_patches=bnd_patches,
+            bnd_sub_patches=bnd_sub_patches,
+            volume_label=f"BIGWHITE_{res.seed}",
+        )
+        assert out_sz == clean_stat.st_size and patched_bytes > 0
+
+        with SilentLineIso(out_iso) as piso:
+            # Verify custom PCSX2 ID & PVD Volume ID so PCSX2 distinguishes from vanilla
+            assert PATCHED_ELF_NAME in piso.files and EXPECTED_ELF_NAME not in piso.files
+            sc = piso.files["SYSTEM.CNF"]
+            piso._fp.seek(sc.iso_offset)
+            sc_text = piso._fp.read(sc.size).decode("ascii", errors="replace")
+            assert f"cdrom0:\\{PATCHED_ELF_NAME};1" in sc_text and EXPECTED_ELF_NAME not in sc_text
+            piso._fp.seek(16 * SECTOR_SIZE + 40)
+            vol_id = piso._fp.read(32).decode("ascii", errors="replace").strip()
+            assert vol_id.startswith("BIGWHITE_")
+
+            # Verify Shop Tier Pace fast (rec 45 -> 4, rec 46 -> 10)
+            pb3030 = piso.read_bnd(BND_UNLOCK_ID)
+            assert pb3030[45 * 0x40 + 48] == 4
+            assert pb3030[46 * 0x40 + 48] == 10
+
+            # Verify Arena Ladder 7000 + 7100..7140 ranks & matching authentic pilot/name/bios
+            pb7000 = piso.read_bnd(BND_ARENA_ROSTER_ID)
+            for new_idx, orig_idx in enumerate(res.arena_ladder_order):
+                expected_slice = db.raw_arena_7000[orig_idx * 0x38: (orig_idx + 1) * 0x38]
+                assert pb7000[new_idx * 0x38: (new_idx + 1) * 0x38] == expected_slice
+                pb_bio = piso.read_bnd(ARENA_BIO_BND_START + new_idx)
+                orig_bio = db.raw_arena_bios[ARENA_BIO_BND_START + orig_idx]
+                slot_bio = db.raw_arena_bios[ARENA_BIO_BND_START + new_idx]
+                assert struct.unpack_from("<I", pb_bio, 48)[0] == new_idx + 1
+                assert pb_bio[:48] == orig_bio[:48]
+                assert pb_bio[52:320] == orig_bio[52:320]
+                assert pb_bio[320:324] == slot_bio[320:324]
+                assert pb_bio[324:] == orig_bio[324:]
+
+            # Verify BND 3009 unlock mails on disk
+            pb3009 = piso.read_bnd(BND_MAIL_ID)
+            assert len(pb3009) == MAIL_COUNT * MAIL_RECORD_SIZE
+            for slot, new_p in res.unlock_3030_map:
+                mail_id = pb3030[slot.record_index * 0x40 + 5]
+                mo = mail_id * MAIL_RECORD_SIZE
+                eff_mode = res.unlock_3030_modes[slot.record_index]
+                assert pb3009[mo + 4] == new_p.cat + 1
+                assert pb3009[mo + 5] == new_p.pidx
+                assert pb3009[mo + 6] == eff_mode
+                body_str = pb3009[mo + 0x80: mo + MAIL_RECORD_SIZE].split(b"\x00", 1)[0].decode("ascii")
+                disp = res.name_overrides.get(new_p.key, new_p.name)
+                assert disp in body_str
+                assert ("Garage" if eff_mode == 0 else "Shop") in body_str
+
+        # Full reload EVEN AFTER stat_grades renamed BND 3000 + BND 3026 + OTH + chaos_prices!
+        reloaded = load_database_from_iso(out_iso)
+        assert len(reloaded.parts_by_key) == 428
+        for k, exp in res.effective_parts.items():
+            got = reloaded.parts_by_key[k]
+            assert got.price == res.price_overrides.get(k, exp.price)
+            assert got.fcs_max_lock == exp.fcs_max_lock
+            assert got.fcs_lock_speed == exp.fcs_lock_speed
+            assert abs(got.fcs_lock_range - exp.fcs_lock_range) < 1e-3
+            assert got.ob_thrust == exp.ob_thrust and got.ob_en_drain == exp.ob_en_drain
+            assert got.blade_length == exp.blade_length
+            assert abs(got.weapon_velocity - exp.weapon_velocity) < 1e-3
+            assert abs(got.weapon_range - exp.weapon_range) < 1e-3
+            if k in res.name_overrides:
+                assert got.name == res.name_overrides[k]
+
+    # Ensure clean ISO and Classic exe are 100% untouched!
+    after_clean = os.stat(ISO_PATH)
+    assert after_clean.st_size == clean_stat.st_size and after_clean.st_mtime_ns == clean_stat.st_mtime_ns
+    if classic_stat is not None:
+        after_classic = os.stat(CLASSIC_EXE_PATH)
+        assert after_classic.st_size == classic_stat.st_size and after_classic.st_mtime_ns == classic_stat.st_mtime_ns
+
+    print(f"[PASS] ULTRA MEGA E2E ISO + 428-part OTH/NameTag/FCS/OB/Ballistics/ArenaLadder reload verified ({patched_bytes} bytes patched)")
+
+
+def test_arena_and_mission_ac_shuffling(db):
+    res = randomize_game(
+        db,
+        RandomizerConfig(
+            seed="SHUFFLE_AC_TEST",
+            randomize_arena_acs=True,
+            randomize_mission_acs=True,
+        ),
+    )
+    assert len(res.arena_ladder_order) == ARENA_LADDER_COUNT
+    assert sorted(res.arena_ladder_order) == list(range(ARENA_LADDER_COUNT))
+
+    # 12 EX Arena ACs must be a strict bijection of the 12 vanilla EX Arena AC headers
+    ex_donors = [donor_bid for _bid, (hdr, _p, donor_bid) in res.arena_ac_overrides.items() if hdr is not None]
+    assert len(ex_donors) == 12 and len(set(ex_donors)) == 12
+    assert set(res.arena_ac_overrides.keys()) == set(ex_donors)
+
+    # 31 Mission ACs must be a strict bijection of the 31 vanilla Mission AC headers
+    m_donors = [donor_bid for _bid, (hdr, _p, donor_bid) in res.mission_ac_overrides.items() if hdr is not None]
+    assert len(m_donors) == 31 and set(m_donors) == set(db.mission_ac_bnds)
+
+    unlock_pairs = [(s.record_index, p) for s, p in res.unlock_3030_map]
+    _elf, bnd_patches, bnd_sub_patches = build_patches(
+        db=db,
+        starter_slots=res.starter_ac.slots,
+        shop_tiers=res.shop_tiers,
+        unlock_3030_map=unlock_pairs,
+        hidden_map=res.hidden_map,
+        arena_ac_overrides=res.arena_ac_overrides,
+        mission_ac_overrides=res.mission_ac_overrides,
+        arena_ladder_order=res.arena_ladder_order,
+    )
+    b7000 = bnd_patches[BND_ARENA_ROSTER_ID]
+    for new_idx, orig_idx in enumerate(res.arena_ladder_order):
+        assert b7000[new_idx * 0x38: (new_idx + 1) * 0x38] == db.raw_arena_7000[orig_idx * 0x38: (orig_idx + 1) * 0x38]
+        pb = bnd_patches[ARENA_BIO_BND_START + new_idx]
+        orig_bio = db.raw_arena_bios[ARENA_BIO_BND_START + orig_idx]
+        slot_bio = db.raw_arena_bios[ARENA_BIO_BND_START + new_idx]
+        assert struct.unpack_from("<I", pb, 48)[0] == new_idx + 1
+        assert pb[:48] == orig_bio[:48]
+        assert pb[52:320] == orig_bio[52:320]
+        assert pb[320:324] == slot_bio[320:324]
+
+    for bid, (donor_hdr, _p, donor_bid) in res.arena_ac_overrides.items():
+        assert bnd_sub_patches[bid] == [(0x00, db.raw_opponent_ac_headers[donor_bid])]
+    for bid, (donor_hdr, _p, donor_bid) in res.mission_ac_overrides.items():
+        assert bnd_sub_patches[bid] == [(0x00, db.raw_opponent_ac_headers[donor_bid])]
+
+    print("[PASS] Shuffled Arena ladder (matched names & bios), 12 EX Arena ACs, and 31 Mission ACs verified")
+
+
+def test_unlock_mail_messages(db):
+    for nt_mode in ("off", "mystery"):
+        res = randomize_game(
+            db,
+            RandomizerConfig(
+                seed=f"MAIL_TEST_{nt_mode}",
+                shuffle_unlock_modes=True,
+                frame_chaos="wild" if nt_mode == "mystery" else "off",
+                weapon_chaos="wild" if nt_mode == "mystery" else "off",
+                name_tag_mode=nt_mode,
+            ),
+        )
+        unlock_pairs = [(s.record_index, p) for s, p in res.unlock_3030_map]
+        _elf, bnd_patches, _sub = build_patches(
+            db=db,
+            starter_slots=res.starter_ac.slots,
+            shop_tiers=res.shop_tiers,
+            unlock_3030_map=unlock_pairs,
+            hidden_map=res.hidden_map,
+            unlock_3030_modes=res.unlock_3030_modes,
+            stat_sub_patches=res.stat_sub_patches,
+            name_overrides=res.name_overrides,
+        )
+        b3030 = bnd_patches[BND_UNLOCK_ID]
+        b3009 = bnd_patches[BND_MAIL_ID]
+        assert len(b3009) == MAIL_COUNT * MAIL_RECORD_SIZE
+
+        for slot, new_p in res.unlock_3030_map:
+            off = slot.record_index * 0x40
+            mail_id = b3030[off + 5]
+            mo = mail_id * MAIL_RECORD_SIZE
+            eff_mode = res.unlock_3030_modes[slot.record_index]
+            assert b3009[mo + 4] == new_p.cat + 1
+            assert b3009[mo + 5] == new_p.pidx
+            assert b3009[mo + 6] == eff_mode
+            assert b3009[mo + 8] == (2 if new_p.is_single_back else 1)
+
+            body = b3009[mo + 0x80: mo + MAIL_RECORD_SIZE].split(b"\x00", 1)[0].decode("ascii")
+            disp = res.name_overrides.get(new_p.key, new_p.name)
+            assert disp in body, f"Missing {disp!r} in mail {mail_id}: {body!r}"
+            assert ("Garage" if eff_mode == 0 else "Shop") in body
+            orig_p = db.parts_by_key[(slot.orig_cat, slot.orig_pidx)]
+            if orig_p.key != new_p.key and nt_mode == "off":
+                assert orig_p.name not in body, f"Stale vanilla name {orig_p.name} left in mail {mail_id}"
+
+    print("[PASS] Dynamic BND 3009 unlock mail messages (27 slots, Shop/Garage & mystery tags) verified")
+
+
+def test_combat_weapon_bnd_mirroring(db):
+    wpn_with_mirror = [p for p in db.parts_by_key.values() if p.combat_bnd_id >= 0]
+    assert len(wpn_with_mirror) == 209, f"Expected 209 combat weapon BND mirrors, got {len(wpn_with_mirror)}"
+    kar = next(p for p in db.parts_by_key.values() if p.name == "MWG-KARASAWA")
+    mg300 = next(p for p in db.parts_by_key.values() if p.name == "CWG-MG-300")
+    assert kar.combat_bnd_id == 46600 + kar.pidx
+    assert abs(mg300.weapon_range - 410.0) < 1e-3 and abs(mg300.combat_orig_range - 330.0) < 1e-3
+    assert len(db.missions) == 34 and len(db.raw_opponent_ai_blocks) == 84
+
+    # Weapon damage + range change must emit patches to BOTH OTH BND and combat weapon BND
+    proj = ModProject(
+        randomize_enabled=False,
+        difficulty=apply_difficulty_preset("standard"),
+        part_edits={
+            f"{kar.cat}:{kar.pidx}": {"weapon_damage": 2400, "weapon_range": 725.0},
+            f"{mg300.cat}:{mg300.pidx}": {"weapon_range": 510.0},
+        },
+    )
+    cp = compile_project(db, proj)
+    assert kar.combat_bnd_id in cp.result.stat_sub_patches
+    assert mg300.combat_bnd_id in cp.result.stat_sub_patches
+    print(f"[PASS] Combat weapon BND mirroring (209 weapons, 34 missions, 84 AI blocks) verified")
+
+
+def test_studio_difficulty_project_and_iso_e2e(db):
+    clean_stat = os.stat(ISO_PATH)
+    kar = next(p for p in db.parts_by_key.values() if p.name == "MWG-KARASAWA")
+    custom_paint = bytes([0xAA, 0x22, 0xCC, 0x80] * 20).hex()
+
+    proj = ModProject(
+        randomize_enabled=True,
+        randomizer=RandomizerConfig(
+            seed="STUDIO_E2E",
+            mode_preset="discord_gauntlet",
+            shop_curve="balanced",
+            randomize_arena_acs=True,
+            randomize_mission_acs=True,
+        ),
+        difficulty=apply_difficulty_preset("nightmare"),
+        part_edits={
+            f"{kar.cat}:{kar.pidx}": {
+                "name": "KARASAWA-EX",
+                "price": 777777,
+                "weapon_damage": 2500,
+                "weapon_ammo": 75,
+            }
+        },
+        starter_paint_hex=custom_paint,
+        mission_pay_overrides={"1": 125000},
+        arena_pilot_overrides={
+            "0": {
+                "pilot": "Ace Tester",
+                "ac_name": "Studio Zero",
+                "prize": 999999,
+                "bio": "Custom Arena champion bio built inside Silent Line Studio.",
+            }
+        },
+        opponent_ac_overrides={
+            "4310": {"op_mask": [0xFFFF, 0x8000], "ai_donor_bnd": 4352}
+        },
+    )
+
+    with tempfile.TemporaryDirectory() as td:
+        proj_path = os.path.join(td, "test.acslproj.json")
+        proj.save_json(proj_path)
+        loaded_proj = ModProject.load_json(proj_path)
+        assert loaded_proj.to_dict() == proj.to_dict()
+
+        cp = compile_project(db, loaded_proj)
+        assert cp.mission_pay_overrides[1] == 125000
+        assert cp.arena_prize_overrides[0] == 999999
+        assert cp.opponent_op_mask_overrides[4310] == (0xFFFF, 0x8000)
+        assert cp.opponent_ai_overrides[4310] == db.raw_opponent_ai_blocks[4352]
+
+        out_iso = os.path.join(td, "studio_e2e.iso")
+        final_iso, sp_path = build_compiled_iso(ISO_PATH, out_iso, db, cp)
+        assert os.path.isfile(final_iso) and os.path.isfile(sp_path)
+
+        with SilentLineIso(final_iso) as piso:
+            # Verify BND 2000 Mission 1 payout
+            b2000 = piso.read_bnd(2000)
+            assert struct.unpack_from("<I", b2000, db.missions[0].rec_off + 40)[0] == 125000
+
+            # Verify BND 7100 Rank 1 prize money, pilot name, and custom bio
+            b7100 = piso.read_bnd(7100)
+            assert struct.unpack_from("<I", b7100, 320)[0] == 999999
+            assert b7100[:24].split(b"\x00", 1)[0] == b"Ace Tester"
+            assert b"Custom Arena" in b7100[52:314]
+
+            # Verify Live Combat Weapon BND for MWG-KARASAWA
+            cb = piso.read_bnd(kar.combat_bnd_id)
+            assert struct.unpack_from("<H", cb, kar.combat_wb_off + 0x1A)[0] == 2500
+            assert struct.unpack_from("<H", cb, kar.combat_wb_off + 0x04)[0] == 75
+
+            # Verify Opponent BND 4310 OP-I bitmask & AI block on disk
+            b4310 = piso.read_bnd(4310)
+            assert struct.unpack_from("<2I", b4310, 0x70) == (0xFFFF, 0x8000)
+            assert b4310[0x80:0x1480] == db.raw_opponent_ai_blocks[4352]
+
+        reloaded = load_database_from_iso(final_iso)
+        got_kar = reloaded.parts_by_key[kar.key]
+        assert got_kar.name == "KARASAWA-EX" and got_kar.price == 777777
+        assert got_kar.weapon_damage == 2500 and got_kar.weapon_ammo == 75
+
+    after_clean = os.stat(ISO_PATH)
+    assert after_clean.st_size == clean_stat.st_size and after_clean.st_mtime_ns == clean_stat.st_mtime_ns
+    print("[PASS] Studio ModProject (.acslproj.json), Nightmare Difficulty, Combat BND, Mission/Arena/AI E2E ISO reload verified")
+
+
+def test_bigwhite_share_code_roundtrip(db):
+    kar = next(p for p in db.parts_by_key.values() if p.name == "MWG-KARASAWA")
+    diff = apply_difficulty_preset("veteran")
+    diff = type(diff)(
+        **{
+            **diff.__dict__,
+            "preset": "custom",
+            "player_ap_mult": 0.75,
+            "weapon_damage_mult": 1.35,
+            "enemy_ac_opi": "all_opi",
+            "enemy_ac_ai": "ace_ai",
+        }
+    )
+    proj = ModProject(
+        randomize_enabled=False,
+        randomizer=RandomizerConfig(seed="SHARE_TEST", mode_preset="custom", starter_leg_type="reverse"),
+        difficulty=diff,
+        part_edits={f"{kar.cat}:{kar.pidx}": {"weapon_damage": 2200, "name": "KARASAWA-BW"}},
+        mission_pay_overrides={"1": 75000},
+        arena_pilot_overrides={"0": {"pilot": "BigWhite", "prize": 500000}},
+    )
+    code = encode_project_code(proj)
+    assert code.startswith("BIGWHITE-") and len(code) < 600
+    decoded = decode_project_code(code)
+    assert decoded.randomize_enabled is False
+    assert decoded.randomizer.seed == "SHARE_TEST"
+    assert decoded.randomizer.starter_leg_type == "reverse"
+    assert decoded.difficulty.player_ap_mult == 0.75
+    assert decoded.difficulty.weapon_damage_mult == 1.35
+    assert decoded.difficulty.enemy_ac_opi == "all_opi"
+    assert decoded.difficulty.enemy_ac_ai == "ace_ai"
+    assert decoded.part_edits == proj.part_edits
+    assert decoded.mission_pay_overrides == {"1": 75000}
+    assert decoded.arena_pilot_overrides == proj.arena_pilot_overrides
+
+    legacy_cfg = apply_mode_preset(RandomizerConfig(seed="LEG_CHECK"), "for_answer_turbo")
+    legacy_code = encode_preset_code(legacy_cfg)
+    legacy_proj = decode_project_code(legacy_code)
+    assert legacy_proj.randomize_enabled is True
+    assert legacy_proj.randomizer == legacy_cfg
+    print(f"[PASS] BIGWHITE-... full-project Share Code round-trip ({len(code)} chars) + legacy ACSLU3 fallback verified")
+
+
+def test_studio_http_api(db):
+    session = StudioSession(initial_iso=ISO_PATH)
+    srv = make_studio_server(session, port=0)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        html_page = urllib.request.urlopen(f"{base}/").read().decode("utf-8")
+        assert "BIGWHITE" in html_page and "data:image/png;base64," in html_page
+
+        state = json.loads(urllib.request.urlopen(f"{base}/api/state").read().decode("utf-8"))
+        assert len(state["parts"]) == 428 and len(state["missions"]) == 34 and len(state["arena_ladder"]) == 41
+        assert state["compiled"]["share_code"].startswith("BIGWHITE-")
+
+        def post_json(path: str, payload: dict) -> dict:
+            req = urllib.request.Request(
+                f"{base}{path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            return json.loads(urllib.request.urlopen(req).read().decode("utf-8"))
+
+        st2 = post_json("/api/apply-preset", {"mode_preset": "for_answer_turbo", "difficulty_preset": "veteran"})
+        assert st2["project"]["randomizer"]["mode_preset"] == "for_answer_turbo"
+        assert st2["project"]["difficulty"]["preset"] == "veteran"
+
+        st3 = post_json("/api/project", {"patch": {"mission_pay_overrides": {"1": 88000}}})
+        assert st3["missions"][0]["eff_pay"] == 88000
+
+        share_c = st3["compiled"]["share_code"]
+        assert share_c.startswith("BIGWHITE-")
+        post_json("/api/reset-edits", {"scope": "all"})
+        st_from_code = post_json("/api/apply-preset", {"share_code": share_c})
+        assert st_from_code["missions"][0]["eff_pay"] == 88000
+        assert st_from_code["project"]["difficulty"]["preset"] == "veteran"
+
+        st_restored = post_json("/api/restore-project", {"project": st3["project"]})
+        assert st_restored["missions"][0]["eff_pay"] == 88000
+
+        with tempfile.TemporaryDirectory() as td:
+            pfile = os.path.join(td, "api_test.bwmod")
+            assert post_json("/api/save-project", {"path": pfile})["ok"]
+            st4 = post_json("/api/load-project", {"path": pfile})
+            assert st4["missions"][0]["eff_pay"] == 88000
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    print("[PASS] BigWhite Web Studio HTTP API (BIGWHITE- Share Codes, /api/restore-project, .bwmod save/load) verified")
+
+
+if __name__ == "__main__":
+    database = test_database_and_oth_extraction()
+    test_preset_codes()
+    test_shop_curves_and_stash(database)
+    test_archetypes_manufacturers_and_legs(database)
+    test_chaos_economies_and_paints(database)
+    test_plando_arena_hunter_and_race(database)
+    test_curated_challenge_seed(database)
+    test_mega_end_to_end_iso_patch(database)
+    test_ultra_fcs_ballistics_physics_wpnshuffle_nametags(database)
+    test_ultra_presets_packs_and_html_spoiler(database)
+    test_arena_and_mission_ac_shuffling(database)
+    test_unlock_mail_messages(database)
+    test_ultra_mega_end_to_end_iso_patch(database)
+    test_combat_weapon_bnd_mirroring(database)
+    test_studio_difficulty_project_and_iso_e2e(database)
+    test_bigwhite_share_code_roundtrip(database)
+    test_studio_http_api(database)
+    print("\nALL BIGWHITE TESTS PASSED!")
