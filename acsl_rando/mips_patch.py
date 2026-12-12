@@ -458,6 +458,7 @@ def build_patches(
     opponent_op_mask_overrides: Dict[int, Tuple[int, int]] | None = None,
     opponent_ai_overrides: Dict[int, bytes] | None = None,
     extra_elf_patches: Dict[int, bytes] | None = None,
+    extra_bnd_patches: Dict[int, bytes] | None = None,
 ) -> Tuple[Dict[int, bytes], Dict[int, bytes], Dict[int, List[Tuple[int, bytes]]]]:
     """Construct verified ELF, full BND, and in-place BND sub-patches for Ultra Edition."""
     pace = (shop_tier_pace or "vanilla").strip().lower()
@@ -716,5 +717,11 @@ def build_patches(
             if foff in elf_patches:
                 raise ValueError(f"Colliding ELF patch at file offset 0x{foff:X}")
             elf_patches[foff] = data
+
+    if extra_bnd_patches:
+        for bid, data in extra_bnd_patches.items():
+            if bid in bnd_patches:
+                raise ValueError(f"Colliding BND patch for ID {bid}")
+            bnd_patches[bid] = data
 
     return elf_patches, bnd_patches, bnd_sub_patches

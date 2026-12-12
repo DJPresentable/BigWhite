@@ -46,12 +46,22 @@ import urllib.request
 
 from acsl_rando.difficulty import apply_difficulty_preset
 from acsl_rando.experimental import (
+    AI_CHAOS_MODES,
+    VA_BLADE_SPD0,
     VA_BOOST_SUB,
+    VA_FLAREHEAT,
+    VA_GRAVITY,
+    VA_JUMPSPD,
+    VA_MIS_AVOID,
+    VA_OBOOST_SPD0,
+    VA_OW_GNDBLADE_MIN,
     VA_OW_MOVESPD_MIN,
     VA_P1_DAMAGERATE,
+    VA_VS_DAMAGERATE,
     VA_WEPDST_CONS,
     ExperimentalConfig,
     build_experimental_elf_patches,
+    mutate_opponent_ai_blocks,
 )
 from acsl_rando.html_spoiler import format_html_spoiler
 from acsl_rando.pack import generate_tournament_pack
@@ -601,6 +611,25 @@ def test_ultra_presets_packs_and_html_spoiler(db):
         res = randomize_game(db, cfg)
         assert _is_legal_starter(res.starter_ac, cfg.en_margin, require_lockon_weapon=cfg.require_lockon_weapon, archetype=cfg.starter_archetype)
 
+    assert "rags_to_raven" in MODE_PRESETS
+    r2r_cfg = apply_mode_preset(RandomizerConfig(seed="R2R_VERIFY"), "rags_to_raven")
+    assert r2r_cfg.economy_mode == "poverty" and r2r_cfg.poverty_mode is True
+    assert r2r_cfg.paint_theme == "random"
+    assert r2r_cfg.op_intensify_hidden_only is True
+    assert r2r_cfg.shuffle_arena_ranks is True
+    assert r2r_cfg.randomize_arena_acs is True
+    assert r2r_cfg.randomize_mission_acs is True
+    assert r2r_cfg.randomize_arena_paint is False
+    assert r2r_cfg.weighted_tiers is True and r2r_cfg.shop_curve == "balanced"
+    assert r2r_cfg.respect_shop_quantities is True and r2r_cfg.fast_unlocks is True
+    assert r2r_cfg.shuffle_unlock_modes is True and r2r_cfg.require_lockon_weapon is True
+    assert r2r_cfg.starter_back_second_copy is True and r2r_cfg.shop_tier_pace == "vanilla"
+    assert r2r_cfg.starter_stash_count == 0 and r2r_cfg.randomize_starter_extras is False
+    r2r_res = randomize_game(db, r2r_cfg)
+    assert all(p_bytes is None for (_hdr, p_bytes, _d) in r2r_res.arena_ac_overrides.values())
+    assert all(p_bytes is None for (_hdr, p_bytes, _d) in r2r_res.mission_ac_overrides.values())
+    assert not any(p.key == OP_INTENSIFY_KEY for tier in r2r_res.shop_tiers for p in tier)
+
     cfg = apply_mode_preset(RandomizerConfig(seed="HTML_TRACKER_TEST"), "musical_chairs")
     res = randomize_game(db, cfg)
     html_str = format_html_spoiler(db, res)
@@ -614,7 +643,7 @@ def test_ultra_presets_packs_and_html_spoiler(db):
         assert len(csv_lines) == 5  # header + 4 seeds
         assert "CUP-01-" in csv_lines[1]
 
-    print("[PASS] 8 Mode Presets, Dark-Mode HTML Tracker, and Tournament Pack generator verified")
+    print("[PASS] Mode Presets (including Rags to Raven), Dark-Mode HTML Tracker, and Tournament Pack generator verified")
 
 
 def test_ultra_mega_end_to_end_iso_patch(db):
@@ -1143,6 +1172,103 @@ def test_experimental_lab_elf_floats_and_e2e(db):
     print("[PASS] Experimental Lab safety lock, SLUS_206.44 ELF float patching, Combat BND rapid-fire, and Share Code verified")
 
 
+def test_v430_experimental_ai_physics_clones_and_bonus(db):
+    assert len(db.raw_standalone_ai_bnds) == 75
+    assert len(db.raw_mission_bonus_bnds) == 53
+
+    # Verify all 5 AI chaos modes mutate opponent + 75 standalone AI blocks while keeping 5,120-byte size
+    for ai_mode in AI_CHAOS_MODES:
+        if ai_mode == "vanilla":
+            continue
+        cfg = ExperimentalConfig(enabled=True, ai_chaos_mode=ai_mode)
+        opp_out, st_out = mutate_opponent_ai_blocks(db.raw_opponent_ai_blocks, db.raw_standalone_ai_bnds, cfg, "AI_TEST")
+        assert len(opp_out) == 84 and len(st_out) == 75
+        assert all(len(v) == 5120 for v in opp_out.values())
+        assert all(len(v) == 5120 for v in st_out.values())
+        assert any(opp_out[k] != db.raw_opponent_ai_blocks[k] for k in opp_out)
+        assert any(st_out[k] != db.raw_standalone_ai_bnds[k] for k in st_out)
+
+    # Verify Player Clones mode
+    pclone_proj = ModProject(
+        randomize_enabled=False,
+        randomizer=RandomizerConfig(seed="PCLONE"),
+        experimental=ExperimentalConfig(enabled=True, clone_army_mode="player_clones"),
+    )
+    pclone_cp = compile_project(db, pclone_proj)
+    assert len(pclone_cp.result.arena_ac_overrides) == 53 and len(pclone_cp.result.mission_ac_overrides) == 31
+    expected_starter_slots = struct.pack("<14H", *pclone_cp.result.starter_ac.slots)
+    assert pclone_cp.result.arena_ac_overrides[4350][0][0:28] == expected_starter_slots
+    assert pclone_cp.result.mission_ac_overrides[4250][0][0:28] == expected_starter_slots
+
+    # End-to-end v4.3.0 Experimental Lab ISO patch verification
+    v43_exp = ExperimentalConfig(
+        enabled=True,
+        gravity_mult=0.25,
+        jump_mult=2.0,
+        blade_lunge_mult=2.5,
+        oboost_speed_mult=2.0,
+        flare_chaos_mult=3.0,
+        ai_missile_avoid_mult=2.5,
+        no_overweight_penalty=True,
+        heaven_or_hell=True,
+        ai_chaos_mode="psycho_1f",
+        clone_army_mode="champion_clones",
+        mission_bonus_mult=2.0,
+    )
+    proj = ModProject(randomize_enabled=False, randomizer=RandomizerConfig(seed="V430_CHAOS"), experimental=v43_exp)
+    decoded = decode_project_code(encode_project_code(proj))
+    assert decoded.experimental == v43_exp
+
+    cp = compile_project(db, decoded)
+    assert len(cp.standalone_ai_overrides) == 75
+    assert len(cp.mission_bonus_overrides) > 0
+
+    with tempfile.TemporaryDirectory() as td:
+        out_iso = os.path.join(td, "v430_exp.iso")
+        final_iso, _sp = build_compiled_iso(ISO_PATH, out_iso, db, cp)
+        with SilentLineIso(final_iso) as piso:
+            eb = piso.elf_entry.iso_offset
+            def read_elf_f(va: int) -> float:
+                piso._fp.seek(eb + (va - ELF_VA_TO_FOFF_DELTA))
+                return struct.unpack("<f", piso._fp.read(4))[0]
+
+            assert abs(read_elf_f(VA_GRAVITY) - 0.01) < 1e-5
+            assert abs(read_elf_f(VA_JUMPSPD) - 2.30) < 1e-4
+            assert abs(read_elf_f(VA_BLADE_SPD0) - 7.50) < 1e-4
+            assert abs(read_elf_f(VA_OBOOST_SPD0) - 8.00) < 1e-4
+            assert abs(read_elf_f(VA_FLAREHEAT) - 54.0) < 1e-4
+            assert abs(read_elf_f(VA_MIS_AVOID) - 375.0) < 1e-3
+            assert abs(read_elf_f(VA_OW_GNDBLADE_MIN) - 1.0) < 1e-4
+            assert abs(read_elf_f(VA_P1_DAMAGERATE) - 80.0) < 1e-3
+            assert abs(read_elf_f(VA_VS_DAMAGERATE) - 80.0) < 1e-3
+
+            # Verify Champion Clones stamped 4350 slots onto mission enemy 4250
+            champ_slots = db.raw_opponent_ac_headers[4350][0:28]
+            b4250 = piso.read_bnd(4250)
+            assert b4250[0:28] == champ_slots
+
+            # Verify standalone AI BND 5500 mutated (cooldown u16 @ +0x0A == 1 in psycho_1f)
+            b5500 = piso.read_bnd(5500)
+            assert len(b5500) == 5120
+            assert struct.unpack_from("<H", b5500, 0x0A)[0] == 1
+
+            # Verify BND 2200 mission bonus/penalty i32 scaling (2.0x) and Shift-JIS string preservation
+            orig_2200 = db.raw_mission_bonus_bnds[2200]
+            pat_2200 = piso.read_bnd(2200)
+            assert len(pat_2200) == 1088
+            assert pat_2200[576:] == orig_2200[576:]
+            scaled_rows = 0
+            for off in range(64, 576, 16):
+                ov = struct.unpack_from("<i", orig_2200, off)[0]
+                nv = struct.unpack_from("<i", pat_2200, off)[0]
+                if ov != 0:
+                    assert nv == ov * 2
+                    scaled_rows += 1
+            assert scaled_rows == 7
+
+    print("[PASS] v4.3.0 Experimental Lab (.rodata gravity/jump/blade, OBoost, Flare, 5 AI Mutators + 75 AI BNDs, Clone Army, Heaven or Hell, BND 2200 bonus scaling) verified")
+
+
 def test_studio_http_api(db):
     session = StudioSession(initial_iso=ISO_PATH, skip_update_check=True)
     srv = make_studio_server(session, port=0)
@@ -1155,11 +1281,15 @@ def test_studio_http_api(db):
         assert "BIGWHITE" in html_page and "data:image/png;base64," in html_page
         assert "bwTooltip" in html_page and "helpBar" in html_page and "TIP_MAP" in html_page
         assert "tab-exp" in html_page and "Experimental Lab" in html_page
+        assert "exp_ai_chaos_mode" in html_page and "exp_heaven_or_hell" in html_page
 
         upd = json.loads(urllib.request.urlopen(f"{base}/api/update-status").read().decode("utf-8"))
         assert upd["current_version"] == __version__ and upd["available"] is False
 
         state = json.loads(urllib.request.urlopen(f"{base}/api/state").read().decode("utf-8"))
+        assert "rags_to_raven" in state["options"]["mode_presets"]
+        assert len(state["options"]["ai_chaos_modes"]) == 6
+        assert len(state["options"]["clone_army_modes"]) == 3
         assert len(state["parts"]) == 428 and len(state["missions"]) == 34 and len(state["arena_ladder"]) == 41
         assert state["compiled"]["share_code"].startswith("BIGWHITE-")
         assert state["compiled"]["experimental_active"] is False
@@ -1225,5 +1355,6 @@ if __name__ == "__main__":
     test_bigwhite_share_code_roundtrip(database)
     test_auto_updater_version_download_and_swap()
     test_experimental_lab_elf_floats_and_e2e(database)
+    test_v430_experimental_ai_physics_clones_and_bonus(database)
     test_studio_http_api(database)
     print("\nALL BIGWHITE TESTS PASSED!")

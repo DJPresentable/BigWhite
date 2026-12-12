@@ -120,6 +120,7 @@ AI_BLOCK_SIZE = 0x1400
 MODE_PRESETS: Tuple[str, ...] = (
     "custom",
     "classic_wild",
+    "rags_to_raven",
     "for_answer_turbo",
     "souls_survival",
     "musical_chairs",
@@ -364,6 +365,8 @@ class GamePartsDatabase:
     raw_mission_2000: bytes = b""
     raw_opponent_ai_blocks: Dict[int, bytes] = field(default_factory=dict)
     raw_opponent_op_masks: Dict[int, Tuple[int, int]] = field(default_factory=dict)
+    raw_standalone_ai_bnds: Dict[int, bytes] = field(default_factory=dict)
+    raw_mission_bonus_bnds: Dict[int, bytes] = field(default_factory=dict)
 
 
 def _decode_part_text(raw: bytes) -> str:
@@ -733,6 +736,16 @@ def load_database_from_iso(iso_path: str) -> GamePartsDatabase:
             for bid in (arena_ac_bnds + mission_ac_bnds)
             if iso.bnd[bid].size >= AI_BLOCK_OFF + AI_BLOCK_SIZE
         }
+        raw_standalone_ai_bnds = {
+            bid: bytes(iso.read_bnd(bid))
+            for bid in range(5500, 5700)
+            if bid in iso.bnd and iso.bnd[bid].size == AI_BLOCK_SIZE
+        }
+        raw_mission_bonus_bnds = {
+            bid: bytes(iso.read_bnd(bid))
+            for bid in range(2200, 2260)
+            if bid in iso.bnd and iso.bnd[bid].size == 1088
+        }
         raw_arena_7000 = bytes(iso.read_bnd(BND_ARENA_ROSTER_ID))
         raw_arena_bios = {
             ARENA_BIO_BND_START + idx: bytes(iso.read_bnd(ARENA_BIO_BND_START + idx))
@@ -805,4 +818,6 @@ def load_database_from_iso(iso_path: str) -> GamePartsDatabase:
         raw_mission_2000=raw_mission_2000,
         raw_opponent_ai_blocks=raw_opponent_ai_blocks,
         raw_opponent_op_masks=raw_opponent_op_masks,
+        raw_standalone_ai_bnds=raw_standalone_ai_bnds,
+        raw_mission_bonus_bnds=raw_mission_bonus_bnds,
     )

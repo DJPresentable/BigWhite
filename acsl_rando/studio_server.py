@@ -22,6 +22,8 @@ from .difficulty import (
     apply_difficulty_preset,
 )
 from .experimental import (
+    AI_CHAOS_MODES,
+    CLONE_ARMY_MODES,
     WEAPON_BREAK_MODES,
     ExperimentalConfig,
     has_active_experimental_features,
@@ -159,6 +161,8 @@ class StudioSession:
                 "enemy_opi_modes": list(ENEMY_OPI_MODES),
                 "enemy_ai_modes": list(ENEMY_AI_MODES),
                 "weapon_break_modes": list(WEAPON_BREAK_MODES),
+                "ai_chaos_modes": list(AI_CHAOS_MODES),
+                "clone_army_modes": list(CLONE_ARMY_MODES),
                 "shop_curves": list(SHOP_CURVES),
                 "shop_tier_paces": list(SHOP_TIER_PACES),
                 "economy_modes": list(ECONOMY_MODES),
@@ -516,6 +520,7 @@ def build_compiled_iso(
         opponent_op_mask_overrides=cp.opponent_op_mask_overrides,
         opponent_ai_overrides=cp.opponent_ai_overrides,
         extra_elf_patches=cp.experimental_elf_patches,
+        extra_bnd_patches={**cp.standalone_ai_overrides, **cp.mission_bonus_overrides},
     )
 
     copy_and_patch_iso(

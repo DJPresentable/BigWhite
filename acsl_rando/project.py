@@ -20,7 +20,9 @@ from .experimental import (
     ExperimentalConfig,
     apply_experimental_to_parts,
     build_experimental_elf_patches,
+    build_mission_bonus_patches,
     has_active_experimental_features,
+    mutate_opponent_ai_blocks,
     validate_experimental_config,
 )
 from .logic import (
@@ -74,7 +76,7 @@ def _parse_key(text: str) -> Tuple[int, int]:
 class ModProject:
     """Serializable Editor + Randomizer project (.bwmod)."""
 
-    version: str = "4.2.0"
+    version: str = "4.3.0"
     randomize_enabled: bool = True
     randomizer: RandomizerConfig = field(default_factory=RandomizerConfig)
     difficulty: DifficultyConfig = field(default_factory=DifficultyConfig)
@@ -128,7 +130,7 @@ class ModProject:
         )
 
         return cls(
-            version=str(data.get("version", "4.2.0")),
+            version=str(data.get("version", "4.3.0")),
             randomize_enabled=bool(data.get("randomize_enabled", True)),
             randomizer=rcfg,
             difficulty=dcfg,
@@ -165,6 +167,8 @@ class CompiledProject:
     arena_pilot_name_overrides: Dict[int, str] = field(default_factory=dict)
     opponent_op_mask_overrides: Dict[int, Tuple[int, int]] = field(default_factory=dict)
     opponent_ai_overrides: Dict[int, bytes] = field(default_factory=dict)
+    standalone_ai_overrides: Dict[int, bytes] = field(default_factory=dict)
+    mission_bonus_overrides: Dict[int, bytes] = field(default_factory=dict)
     experimental_elf_patches: Dict[int, bytes] = field(default_factory=dict)
     starter_is_legal: bool = True
     warnings: List[str] = field(default_factory=list)
@@ -381,6 +385,28 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
                 _old_h, old_p, _old_d = tgt.get(dst_b, (None, None, dst_b))
                 tgt[dst_b] = (db.raw_opponent_ac_headers[src_b], old_p, src_b)
 
+    if exp.enabled and exp.clone_army_mode != "off":
+        if exp.clone_army_mode == "player_clones":
+            clone_slots_raw = struct.pack("<14H", *starter_slots)
+            clone_paint_raw = (
+                starter_paint if starter_paint is not None else db.raw_starter_3002[0x20:0x70]
+            )
+            donor_bid = 3002
+        elif exp.clone_army_mode == "champion_clones":
+            champ_hdr = db.raw_opponent_ac_headers[4350]
+            clone_slots_raw = champ_hdr[0:28]
+            clone_paint_raw = champ_hdr[0x20:0x70]
+            donor_bid = 4350
+        else:
+            raise ValueError(f"Unknown clone_army_mode: {exp.clone_army_mode!r}")
+        for bid in sorted(arena_set | mission_set):
+            tgt = arena_ac_ov if bid in arena_set else mission_ac_ov
+            prev_hdr, _prev_p, _prev_d = tgt.get(bid, (None, None, bid))
+            hdr_buf = bytearray(prev_hdr or db.raw_opponent_ac_headers[bid])
+            hdr_buf[0:28] = clone_slots_raw
+            hdr_buf[0x20:0x70] = clone_paint_raw
+            tgt[bid] = (bytes(hdr_buf), clone_paint_raw, donor_bid)
+
     for bid_s, oov in project.opponent_ac_overrides.items():
         bid = int(bid_s)
         target_map = arena_ac_ov if bid in arena_set else (mission_ac_ov if bid in mission_set else None)
@@ -405,6 +431,22 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
             donor_b = int(oov["ai_donor_bnd"])
             if donor_b in db.raw_opponent_ai_blocks:
                 ai_ov[bid] = db.raw_opponent_ai_blocks[donor_b]
+
+    standalone_ai_ov: Dict[int, bytes] = {}
+    if exp.enabled and exp.ai_chaos_mode != "vanilla":
+        cur_opp_ai = {
+            bid: ai_ov.get(bid, db.raw_opponent_ai_blocks[bid])
+            for bid in sorted(arena_set | mission_set)
+            if bid in ai_ov or bid in db.raw_opponent_ai_blocks
+        }
+        mut_opp_ai, standalone_ai_ov = mutate_opponent_ai_blocks(
+            cur_opp_ai,
+            db.raw_standalone_ai_bnds,
+            exp,
+            seed_str,
+        )
+        ai_ov.update(mut_opp_ai)
+    mission_bonus_ov = build_mission_bonus_patches(db.raw_mission_bonus_bnds, exp)
 
     # Prune identity price_overrides only if unchanged
     clean_prices = {
@@ -452,7 +494,10 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
 
     exp_elf = build_experimental_elf_patches(db.iso_path, exp)
     if has_active_experimental_features(exp):
-        warnings.append(f"EXPERIMENTAL LAB ARMED ({len(exp_elf)} ELF float patches)")
+        warnings.append(
+            f"EXPERIMENTAL LAB ARMED ({len(exp_elf)} ELF floats, "
+            f"{len(standalone_ai_ov)} standalone AI, {len(mission_bonus_ov)} bonus tables)"
+        )
 
     return CompiledProject(
         result=compiled_res,
@@ -461,6 +506,8 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
         arena_pilot_name_overrides=arena_pilot_name_overrides,
         opponent_op_mask_overrides=op_mask_ov,
         opponent_ai_overrides=ai_ov,
+        standalone_ai_overrides=standalone_ai_ov,
+        mission_bonus_overrides=mission_bonus_ov,
         experimental_elf_patches=exp_elf,
         starter_is_legal=is_legal,
         warnings=warnings,

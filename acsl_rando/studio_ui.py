@@ -148,7 +148,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
 <body>
 <header class="topbar">
   <div class="bar-group">
-    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill">v4.2.0</span></div>
+    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill">v4.3.0</span></div>
     <select id="engineModeSel" onchange="toggleRandomizeMode()">
       <option value="1">Mode: Randomizer + Editor</option>
       <option value="0">Mode: Pure Editor (Vanilla Base)</option>
@@ -502,7 +502,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
           </div>
         </div>
         <div class="checks" style="margin-top:10px;">
-          <label><input type="checkbox" id="exp_no_overweight_penalty" onchange="pushExpUpdate()" /> No Overweight Movement/Boost Penalty <span class="exp-warn-tag">ELF FLOAT</span></label>
+          <label><input type="checkbox" id="exp_no_overweight_penalty" onchange="pushExpUpdate()" /> No Overweight Move/Boost/Blade Penalty <span class="exp-warn-tag">ELF FLOAT</span></label>
         </div>
         <div class="bar-group" style="margin-top:12px;">
           <button id="btnApplyExp" class="danger" onclick="pushExpUpdate()">Apply Experimental Engine Settings</button>
@@ -510,8 +510,17 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
       </div>
 
       <div class="card">
-        <h3>Limit-Breaker Sandbox &amp; Chaos Overrides <span class="pill pill-warn">UNSAFE</span></h3>
+        <h3>Enemy AI Mutators, Clone Army &amp; Sandbox Chaos <span class="pill pill-warn">UNSAFE</span></h3>
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="field"><label>Enemy AI Brain Mutator (84 ACs + 75 AI BNDs)</label>
+            <select id="exp_ai_chaos_mode" onchange="pushExpUpdate()"></select>
+          </div>
+          <div class="field"><label>Clone Army Mode (All 84 Opponents)</label>
+            <select id="exp_clone_army_mode" onchange="pushExpUpdate()"></select>
+          </div>
+        </div>
         <div class="checks" style="flex-direction:column;gap:12px;">
+          <label><input type="checkbox" id="exp_heaven_or_hell" onchange="pushExpUpdate()" /> Heaven or Hell (80.0 Global Damage Rate &mdash; 1-Hit KO Chaos!) <span class="exp-warn-tag">LETHAL</span></label>
           <label><input type="checkbox" id="exp_sandbox_unlimited_build" onchange="pushExpUpdate()" /> Zero-Weight / 32,000 EN Sandbox <span class="exp-warn-tag">CHEAT</span></label>
           <label><input type="checkbox" id="exp_rapid_fire_weapons" onchange="pushExpUpdate()" /> 4x Rapid-Fire Reload Cut (OTH + Live Combat BNDs) <span class="exp-warn-tag">OP / CHAOS</span></label>
           <label><input type="checkbox" id="exp_cross_pool_ac_shuffle" onchange="pushExpUpdate()" /> Cross-Pool 84-AC Chaos (Mix Arena Aces &harr; Mission ACs) <span class="exp-warn-tag">SOFTLOCK RISK</span></label>
@@ -850,6 +859,13 @@ const EXP_SLIDER_TIPS = {
   en_regen_mult: 'Scales prog_boostadd_rate ELF float: speeds up or slows down capacitor EN recharge rate globally.',
   boost_drain_mult: 'Scales prog_boostsub_rate ELF float: 0.0x grants INFINITE boost energy; higher values drain EN much faster.',
   knockback_mult: 'Scales dmgreact2frame & reactspdstep ELF floats: 0.0x disables hitstun knockback; higher values launch ACs across arenas.',
+  gravity_mult: 'Scales SLUS_206.44 .rodata gravity (0.04) & fall_maxspd (1.48): 0.15x = moon physics, 3.0x = crushing heavy gravity!',
+  jump_mult: 'Scales SLUS_206.44 .rodata jumpspd (1.15) & dashjumpspd (0.55): launches ACs sky-high on grounded jumps.',
+  blade_lunge_mult: 'Scales SLUS_206.44 .rodata blade_spd0 (3.0) & blade_brk (0.3/mult): extends melee dash lunge distance & velocity!',
+  oboost_speed_mult: 'Scales SLUS_206.44 oboost_spd0 (4.0), oboost_acc (0.05), & maxscale (0.8): supersonic Overboost cruising!',
+  flare_chaos_mult: 'Scales flare_damagerate (0.03), flareheat (18.0), & flaretime (120.0): turns Exceed Orbit/flares into nukes or zero.',
+  ai_missile_avoid_mult: 'Scales AI mis_avoid ELF float (vanilla 150.0): 0.0x disables AI dodging, 5.0x makes ACs violently juke missiles!',
+  mission_bonus_mult: 'Scales all 81 non-zero i32 bonus/penalty amounts across BND 2200..2252 (objective bonuses, collateral fines, wingman costs).',
 };
 function renderExperimentalTab() {
   const ec = ST.project.experimental || {};
@@ -859,7 +875,9 @@ function renderExperimentalTab() {
   document.getElementById('exp_enabled').checked = !!ec.enabled;
   document.getElementById('expControlsGrid').classList.toggle('exp-locked', !ec.enabled);
   fillSelect('exp_weapon_break_mode', ST.options.weapon_break_modes || ['vanilla','disabled','fragile_2x','glass_5x'], ec.weapon_break_mode || 'vanilla');
-  ['no_overweight_penalty','sandbox_unlimited_build','rapid_fire_weapons','cross_pool_ac_shuffle','allow_illegal_starter'].forEach(k => {
+  fillSelect('exp_ai_chaos_mode', ST.options.ai_chaos_modes || ['vanilla','psycho_1f','rushdown_blade','coward_kite','lobotomy_drunk','franken_ai'], ec.ai_chaos_mode || 'vanilla');
+  fillSelect('exp_clone_army_mode', ST.options.clone_army_modes || ['off','player_clones','champion_clones'], ec.clone_army_mode || 'off');
+  ['no_overweight_penalty','heaven_or_hell','sandbox_unlimited_build','rapid_fire_weapons','cross_pool_ac_shuffle','allow_illegal_starter'].forEach(k => {
     const el = document.getElementById('exp_' + k);
     if (el) el.checked = !!ec[k];
   });
@@ -872,6 +890,13 @@ function renderExperimentalTab() {
     ['en_regen_mult', 'Capacitor EN Recharge', 0.25, 5.0, 0.05],
     ['boost_drain_mult', 'Booster EN Drain (0=Inf)', 0.0, 3.0, 0.05],
     ['knockback_mult', 'Hitstun / Knockback Force', 0.0, 3.0, 0.05],
+    ['gravity_mult', 'Gravity & Fall Speed (.rodata)', 0.15, 3.0, 0.05],
+    ['jump_mult', 'Jump & Dash-Jump Impulse', 0.50, 3.0, 0.05],
+    ['blade_lunge_mult', 'Laser Blade Lunge Distance', 0.50, 4.0, 0.05],
+    ['oboost_speed_mult', 'Overboost Speed & Accel', 0.50, 3.5, 0.05],
+    ['flare_chaos_mult', 'Flare / Heat Chaos Mult', 0.0, 5.0, 0.05],
+    ['ai_missile_avoid_mult', 'AI Missile Dodge Sensitivity', 0.0, 5.0, 0.05],
+    ['mission_bonus_mult', 'Mission Bonus / Penalty Mult', 0.0, 5.0, 0.05],
   ];
   document.getElementById('expSlidersWrap').innerHTML = sliders.map(([k,lbl,mn,mx,st]) => {
     const val = ec[k] !== undefined ? ec[k] : 1.0;
@@ -883,11 +908,19 @@ function renderExperimentalTab() {
   }).join('');
 }
 async function pushExpUpdate() {
-  const keys = ['p1_damage_taken_mult','vs_damage_mult','heat_buildup_mult','turn_speed_mult','boost_speed_mult','en_regen_mult','boost_drain_mult','knockback_mult'];
+  const keys = [
+    'p1_damage_taken_mult','vs_damage_mult','heat_buildup_mult','turn_speed_mult',
+    'boost_speed_mult','en_regen_mult','boost_drain_mult','knockback_mult',
+    'gravity_mult','jump_mult','blade_lunge_mult','oboost_speed_mult',
+    'flare_chaos_mult','ai_missile_avoid_mult','mission_bonus_mult',
+  ];
   const exp = {
     enabled: !!document.getElementById('exp_enabled').checked,
     weapon_break_mode: document.getElementById('exp_weapon_break_mode').value,
+    ai_chaos_mode: document.getElementById('exp_ai_chaos_mode').value,
+    clone_army_mode: document.getElementById('exp_clone_army_mode').value,
     no_overweight_penalty: !!document.getElementById('exp_no_overweight_penalty').checked,
+    heaven_or_hell: !!document.getElementById('exp_heaven_or_hell').checked,
     sandbox_unlimited_build: !!document.getElementById('exp_sandbox_unlimited_build').checked,
     rapid_fire_weapons: !!document.getElementById('exp_rapid_fire_weapons').checked,
     cross_pool_ac_shuffle: !!document.getElementById('exp_cross_pool_ac_shuffle').checked,
@@ -1232,7 +1265,7 @@ const TIP_MAP = {
   btnGoBuild: 'Jump straight to Tab 7 (Build & Export) to write your patched ISO and trackers.',
   seedInp: 'Any text or hex seed. Identical Seed + settings produce the exact same randomized ISO.',
   btnNewSeed: 'Roll a fresh random 8-character hex seed.',
-  modePresetSel: 'Curated one-click game modes (e.g. Discord Gauntlet, For Answer Turbo, Musical Chairs). Select one to preview, then click Apply Mode Preset.',
+  modePresetSel: 'Curated one-click game modes (e.g. Rags to Raven, Discord Gauntlet, For Answer Turbo, Musical Chairs). Select one to preview, then click Apply Mode Preset.',
   btnApplyModePreset: 'Apply the selected Mode Preset across Tab 1 options while keeping your current Seed.',
   shareCodeInp: 'Paste a BIGWHITE-... (or legacy ACSLU3-/ACSLW2-) Share Code here and click Load Code to copy someone else\'s exact setup + custom edits (zero files needed!).',
   btnCopyCode: 'Encode your entire setup (Seed, Randomizer options, Difficulty sliders, and all custom edits) into one copy-pasteable BIGWHITE-... code.',
@@ -1294,7 +1327,10 @@ const TIP_MAP = {
   expUnlockLbl: 'Master safety lock: nothing on this tab touches your ISO until you check this box.',
   btnResetExp: 'Immediately turn OFF and reset every Experimental Lab slider and switch back to vanilla 1.0x.',
   exp_weapon_break_mode: 'Patches SLUS_206.44 wepdst_cons threshold (vanilla 250.0): disabled prevents arms/weapons from ever breaking; glass_5x breaks at 50 damage.',
-  exp_no_overweight_penalty: 'Sets ow_movespeed_rate_min & ow_oboomove_rate_min ELF floats to 1.0 so overweight ACs suffer zero movement/boost penalty.',
+  exp_ai_chaos_mode: 'Mutates ALL 84 opponent AC AI blocks AND all 75 standalone AI BNDs (5500..5655): psycho_1f (1-frame reflexes & max aggro), rushdown_blade (close-range charge), coward_kite (max spacing/evasion), lobotomy_drunk (scrambled), or franken_ai (spliced AI brains).',
+  exp_clone_army_mode: 'CLONE ARMY: Replaces all 84 Arena/EX/Mission opponent AC builds & paint with your Starter AC (player_clones) or Arena Rank #1 Champion BND 4350 (champion_clones)!',
+  exp_heaven_or_hell: 'HEAVEN OR HELL: Overrides BOTH p1_damagerate & vs_damagerate to 80.0 (40x damage)! Every shot is lethal for both you and enemies!',
+  exp_no_overweight_penalty: 'Sets ow_movespeed_rate_min, ow_oboomove_rate_min, & ow_gndblade_speed_rate_min ELF floats to 1.0 so overweight ACs suffer zero penalty.',
   btnApplyExp: 'Write and verify the active Experimental Lab ELF floats and sandbox overrides.',
   exp_sandbox_unlimited_build: 'CHEAT: Sets all part weights to 1 and all Generator EN outputs to 32,000 so you can equip ANY broken heavy combination!',
   exp_rapid_fire_weapons: 'CHAOS: Cuts reload frames to 1/4 across BOTH Garage OTH and Live Combat Weapon BNDs (affects enemy ACs too!).',

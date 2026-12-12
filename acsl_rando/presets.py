@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 MODE_PRESET_DESCRIPTIONS: Dict[str, str] = {
     "custom": "Custom settings (keep manual configuration)",
+    "rags_to_raven": "Poverty economy, random paint, OP-I hidden only, shuffled Arena & Mission ACs, fast unlocks & balanced curve",
     "classic_wild": "Balanced progression chaos, 4 stash parts, price chaos, Arena ACs & fast unlocks",
     "for_answer_turbo": "1.6x leg speed, 1.5x booster/OB thrust, God FCS, hitscan rounds & fast pacing",
     "souls_survival": "Poverty starved shop, scarcity ammo, mild chaos, OP-I hidden only & shuffled Arena",
@@ -25,6 +26,26 @@ MODE_PRESET_DESCRIPTIONS: Dict[str, str] = {
 
 MODE_PRESET_SPECS: Dict[str, Dict[str, object]] = {
     "custom": {},
+    "rags_to_raven": {
+        "economy_mode": "poverty",
+        "poverty_mode": True,
+        "paint_theme": "random",
+        "op_intensify_hidden_only": True,
+        "shuffle_arena_ranks": True,
+        "randomize_arena_acs": True,
+        "randomize_mission_acs": True,
+        "randomize_arena_paint": False,
+        "weighted_tiers": True,
+        "shop_curve": "balanced",
+        "respect_shop_quantities": True,
+        "fast_unlocks": True,
+        "shuffle_unlock_modes": True,
+        "require_lockon_weapon": True,
+        "starter_back_second_copy": True,
+        "shop_tier_pace": "vanilla",
+        "starter_stash_count": 0,
+        "randomize_starter_extras": False,
+    },
     "classic_wild": {
         "shop_curve": "balanced",
         "weighted_tiers": True,
