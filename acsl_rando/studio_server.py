@@ -55,6 +55,7 @@ from .parts_db import (
     PAINT_THEMES,
     PHYSICS_MODES,
     SHOP_CURVES,
+    SHOP_DRIP_MODES,
     SHOP_TIER_PACES,
     SLOT_TO_CAT,
     STARTER_ARCHETYPES,
@@ -181,6 +182,7 @@ class StudioSession:
                 "clone_custom_opi_modes": list(CLONE_CUSTOM_OPI_MODES),
                 "shop_curves": list(SHOP_CURVES),
                 "shop_tier_paces": list(SHOP_TIER_PACES),
+                "shop_drip_modes": list(SHOP_DRIP_MODES),
                 "economy_modes": list(ECONOMY_MODES),
                 "starter_leg_types": list(STARTER_LEG_TYPES),
                 "starter_archetypes": list(STARTER_ARCHETYPES),
@@ -541,6 +543,8 @@ def build_compiled_iso(
         opponent_ai_overrides=cp.opponent_ai_overrides,
         extra_elf_patches=cp.experimental_elf_patches,
         extra_bnd_patches={**cp.standalone_ai_overrides, **cp.mission_bonus_overrides},
+        extra_shop_waves=res.extra_shop_waves,
+        drip_shop_unlocks=res.drip_shop_unlocks,
     )
 
     copy_and_patch_iso(

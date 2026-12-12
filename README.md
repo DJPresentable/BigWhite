@@ -2,7 +2,7 @@
   <img src="assets/bigwhite.png" alt="BigWhite Pixel Icon" width="76" align="left" style="margin-right: 14px;" />
 </p>
 
-# BigWhite (`v4.4.1`) — *Silent Line: Armored Core* Editor, Difficulty Engine & Randomizer
+# BigWhite (`v4.5.0`) — *Silent Line: Armored Core* Editor, Difficulty Engine & Randomizer
 
 <br clear="left"/>
 
@@ -40,7 +40,7 @@ Want your friends or Discord lobby to race the **exact same randomizer seed, dif
 
 BigWhite works either as a **Pure Editor** (on top of vanilla *Silent Line*), a **Full Randomizer**, or **Both Together** across **8 Studio Tabs**:
 
-1. **Randomizer & Presets:** 9 curated Mode Presets (`custom`, `classic_wild`, **`rags_to_raven`**, `for_answer_turbo`, `souls_survival`, `musical_chairs`, `mecha_god_sandbox`, `discord_gauntlet`, `mystery_chaos`) — including the new **`rags_to_raven`** preset (Poverty economy, random AC paint, `OP-INTENSIFY` hidden only, shuffled Arena ranks & ACs, Mission ACs, fast unlocks, balanced shop curve, vanilla enemy paint) — plus shop curves (`open` / `balanced` / `vanilla`), unlock modes & thresholds, part stats/ballistics/physics chaos, in-game stat tags, Arena rank shuffling, Seed Hunter, and Tournament Seed Packs.
+1. **Randomizer & Presets:** 9 curated Mode Presets (`custom`, `classic_wild`, **`rags_to_raven`**, `for_answer_turbo`, `souls_survival`, `musical_chairs`, `mecha_god_sandbox`, `discord_gauntlet`, `mystery_chaos`) — including the **`rags_to_raven`** preset (Poverty economy, random AC paint, `OP-INTENSIFY` hidden only, shuffled Arena ranks & ACs, Mission ACs, fast unlocks, balanced shop curve, vanilla enemy paint) — plus shop curves (`open` / `balanced` / `vanilla`), **Multi-Wave Shop Tiers** (`vanilla`, `fast`, `instant`, `waves_5`, `waves_6`, `waves_6_fast`), **Drip-Feed Shop Unlocks** (`every_mission`, `every_2_missions`, `double_drip` via `BND 3030`/`3009`), unlock modes & thresholds, part stats/ballistics/physics chaos, in-game stat tags, Arena rank shuffling, Seed Hunter, and Tournament Seed Packs.
 2. **Difficulty & Enemies:** 5 presets (`story`, `standard`, `veteran`, `nightmare`, `custom`) + 8 live multipliers (**Player AP**, **Defenses**, **Weapon Damage**, **Ammo Cap**, **Ammo Cost**, **Mission Pay**, **Arena Prizes**, **Shop Prices**) plus **Enemy AC `OP-INTENSIFY` & AI Brain** overrides (`vanilla`, `none`, `all_opi`, `all_full_op`; `vanilla`, `shuffle_ai`, `rookie_ai`, `ace_ai`).
 3. **Parts Editor (428 Playable Parts):** Visual inspector/editor for every Head, Core, Arms, Legs, Booster, FCS, Generator, Radiator, Inside, Extension, Weapon, and Optional Part — **including automatic Live Combat Weapon BND mirroring (`BND 45600 / 46600 / 47000 / 47300 / 48000`)** so weapon damage/ammo/range edits work inside actual missions and arena fights, not just the garage UI!
 4. **Starter AC & Paint:** 14-slot loadout editor with live Leg Load / Core Load / EN Surplus legality meters, 80-byte RGB AC Paint picker + palette presets, and Starting Garage Stash builder (up to 12 bonus parts or starting `OP-INTENSIFY`).

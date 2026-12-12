@@ -27,6 +27,7 @@ from .parts_db import (
     PHYSICS_MODES,
     POVERTY_EXTRA_SLOT_CAP,
     SHOP_CURVES,
+    SHOP_DRIP_MODES,
     SHOP_TIER_PACES,
     STARTER_ARCHETYPES,
     STARTER_LEG_TYPES,
@@ -116,6 +117,7 @@ class RandomizerConfig:
     physics_mode: str = "vanilla"
     name_tag_mode: str = "off"
     shop_tier_pace: str = "vanilla"
+    shop_drip_mode: str = "off"
     shuffle_arena_ranks: bool = False
     html_spoiler: bool = True
 
@@ -274,6 +276,8 @@ class RandomizerResult:
     arena_ladder_order: List[int] = field(default_factory=list)
     arena_ladder_summary: List[Tuple[int, str, str, int]] = field(default_factory=list)
     arena_bio_overrides: Dict[int, Tuple[str, str]] = field(default_factory=dict)
+    extra_shop_waves: List[Tuple[int, int, List[Part]]] = field(default_factory=list)
+    drip_shop_unlocks: List[Tuple[int, int, Part]] = field(default_factory=list)
 
 
 def normalize_seed(seed: str) -> str:
@@ -941,6 +945,57 @@ def _randomize_curated_challenge(
             if bp is not None and bp.is_single_back:
                 tier0.append(bp)
 
+    extra_shop_waves: List[Tuple[int, int, List[Part]]] = []
+    drip_shop_unlocks: List[Tuple[int, int, Part]] = []
+    _MULTI_WAVE_SCHEDULES: Dict[str, Tuple[int, ...]] = {
+        "waves_5": (4, 8, 12, 16),
+        "waves_6": (3, 6, 9, 13, 17),
+        "waves_6_fast": (2, 4, 6, 8, 10),
+    }
+    if shop_drip_mode != "off" or shop_tier_pace in _MULTI_WAVE_SCHEDULES:
+        orig_t1_len = len(tier1)
+        post_t0 = list(tier1) + list(tier2)
+        if shop_drip_mode != "off":
+            if shop_drip_mode == "every_mission":
+                drip_sched = [(90 + i, i + 1) for i in range(30)]
+            elif shop_drip_mode == "every_2_missions":
+                drip_sched = [(90 + i, (i + 1) * 2) for i in range(15)]
+            else:  # double_drip: 38 slots (2 parts/mission M1..M19)
+                drip_sched = [(90 + i, (i // 2) + 1) for i in range(38)]
+            n_drip = min(len(drip_sched), max(0, len(post_t0) - 6))
+            picked_indices: Set[int] = set()
+            for di in range(n_drip):
+                cand_idx = int((di + 0.5) * len(post_t0) / n_drip)
+                cand_idx = max(0, min(len(post_t0) - 1, cand_idx))
+                while cand_idx in picked_indices and cand_idx + 1 < len(post_t0):
+                    cand_idx += 1
+                picked_indices.add(cand_idx)
+            ordered_picked = sorted(picked_indices)
+            drip_shop_unlocks = [
+                (drip_sched[di][0], drip_sched[di][1], post_t0[p_idx])
+                for di, p_idx in enumerate(ordered_picked)
+            ]
+            rem = [p for j, p in enumerate(post_t0) if j not in picked_indices]
+        else:
+            rem = post_t0
+
+        if shop_tier_pace in _MULTI_WAVE_SCHEDULES:
+            sched = _MULTI_WAVE_SCHEDULES[shop_tier_pace]
+            k = len(sched)
+            chunks: List[List[Part]] = []
+            start = 0
+            for ci in range(k):
+                end = (len(rem) * (ci + 1)) // k
+                chunks.append(rem[start:end])
+                start = end
+            tier1 = chunks[0]
+            tier2 = chunks[1]
+            extra_shop_waves = [(3 + wi, sched[2 + wi], chunks[2 + wi]) for wi in range(k - 2)]
+        else:
+            split_i = round(len(rem) * orig_t1_len / max(1, len(post_t0)))
+            tier1 = rem[:split_i]
+            tier2 = rem[split_i:]
+
     starter_paint = generate_paint_bytes(final_cfg.paint_theme, _rng_from_seed(f"{final_cfg.seed}::PAINT"))
     unlock_modes = {s.record_index: s.mode for s in db.vanilla_unlock_3030}
     res = RandomizerResult(
@@ -991,6 +1046,7 @@ def randomize_game(db: GamePartsDatabase, config: RandomizerConfig) -> Randomize
     physics_mode = (config.physics_mode or "vanilla").strip().lower()
     name_tag_mode = (config.name_tag_mode or "off").strip().lower()
     shop_tier_pace = (config.shop_tier_pace or "vanilla").strip().lower()
+    shop_drip_mode = (config.shop_drip_mode or "off").strip().lower()
     for val, valid, lbl in (
         (mode_preset, MODE_PRESETS, "mode_preset"),
         (fcs_chaos, FCS_CHAOS_MODES, "fcs_chaos"),
@@ -999,6 +1055,7 @@ def randomize_game(db: GamePartsDatabase, config: RandomizerConfig) -> Randomize
         (physics_mode, PHYSICS_MODES, "physics_mode"),
         (name_tag_mode, NAME_TAG_MODES, "name_tag_mode"),
         (shop_tier_pace, SHOP_TIER_PACES, "shop_tier_pace"),
+        (shop_drip_mode, SHOP_DRIP_MODES, "shop_drip_mode"),
     ):
         if val not in valid:
             raise ValueError(f"Unknown {lbl}: {val!r}")
@@ -1046,6 +1103,7 @@ def randomize_game(db: GamePartsDatabase, config: RandomizerConfig) -> Randomize
         physics_mode=physics_mode,
         name_tag_mode=name_tag_mode,
         shop_tier_pace=shop_tier_pace,
+        shop_drip_mode=shop_drip_mode,
         shuffle_arena_ranks=config.shuffle_arena_ranks,
         html_spoiler=config.html_spoiler,
     )
@@ -1268,6 +1326,57 @@ def randomize_game(db: GamePartsDatabase, config: RandomizerConfig) -> Randomize
             if bp is not None and bp.is_single_back:
                 tier0.append(bp)
 
+    extra_shop_waves: List[Tuple[int, int, List[Part]]] = []
+    drip_shop_unlocks: List[Tuple[int, int, Part]] = []
+    _MULTI_WAVE_SCHEDULES: Dict[str, Tuple[int, ...]] = {
+        "waves_5": (4, 8, 12, 16),
+        "waves_6": (3, 6, 9, 13, 17),
+        "waves_6_fast": (2, 4, 6, 8, 10),
+    }
+    if shop_drip_mode != "off" or shop_tier_pace in _MULTI_WAVE_SCHEDULES:
+        orig_t1_len = len(tier1)
+        post_t0 = list(tier1) + list(tier2)
+        if shop_drip_mode != "off":
+            if shop_drip_mode == "every_mission":
+                drip_sched = [(90 + i, i + 1) for i in range(30)]
+            elif shop_drip_mode == "every_2_missions":
+                drip_sched = [(90 + i, (i + 1) * 2) for i in range(15)]
+            else:  # double_drip: 38 slots (2 parts/mission M1..M19)
+                drip_sched = [(90 + i, (i // 2) + 1) for i in range(38)]
+            n_drip = min(len(drip_sched), max(0, len(post_t0) - 6))
+            picked_indices: Set[int] = set()
+            for di in range(n_drip):
+                cand_idx = int((di + 0.5) * len(post_t0) / n_drip)
+                cand_idx = max(0, min(len(post_t0) - 1, cand_idx))
+                while cand_idx in picked_indices and cand_idx + 1 < len(post_t0):
+                    cand_idx += 1
+                picked_indices.add(cand_idx)
+            ordered_picked = sorted(picked_indices)
+            drip_shop_unlocks = [
+                (drip_sched[di][0], drip_sched[di][1], post_t0[p_idx])
+                for di, p_idx in enumerate(ordered_picked)
+            ]
+            rem = [p for j, p in enumerate(post_t0) if j not in picked_indices]
+        else:
+            rem = post_t0
+
+        if shop_tier_pace in _MULTI_WAVE_SCHEDULES:
+            sched = _MULTI_WAVE_SCHEDULES[shop_tier_pace]
+            k = len(sched)
+            chunks: List[List[Part]] = []
+            start = 0
+            for ci in range(k):
+                end = (len(rem) * (ci + 1)) // k
+                chunks.append(rem[start:end])
+                start = end
+            tier1 = chunks[0]
+            tier2 = chunks[1]
+            extra_shop_waves = [(3 + wi, sched[2 + wi], chunks[2 + wi]) for wi in range(k - 2)]
+        else:
+            split_i = round(len(rem) * orig_t1_len / max(1, len(post_t0)))
+            tier1 = rem[:split_i]
+            tier2 = rem[split_i:]
+
     u_iter = iter(unlock_fill_parts)
     unlock_map: List[Tuple[Unlock3030Slot, Part]] = []
     for slot in db.vanilla_unlock_3030:
@@ -1342,6 +1451,8 @@ def randomize_game(db: GamePartsDatabase, config: RandomizerConfig) -> Randomize
         arena_ladder_order=arena_ladder_order,
         arena_ladder_summary=arena_ladder_summary,
         arena_bio_overrides={},
+        extra_shop_waves=extra_shop_waves,
+        drip_shop_unlocks=drip_shop_unlocks,
     )
     res.difficulty = analyze_seed(db, res)
     return res

@@ -175,7 +175,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
 <body>
 <header class="topbar">
   <div class="bar-group">
-    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill" onclick="checkUpdatesNow()" style="cursor:pointer;">v4.4.1</span></div>
+    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill" onclick="checkUpdatesNow()" style="cursor:pointer;">v4.5.0</span></div>
     <select id="engineModeSel" onchange="toggleRandomizeMode()">
       <option value="1">Mode: Randomizer + Editor</option>
       <option value="0">Mode: Pure Editor (Vanilla Base)</option>
@@ -251,6 +251,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
         <div class="form-grid">
           <div class="field"><label>Shop Curve</label><select id="r_shop_curve" onchange="pushRandoSel(this,'shop_curve')"></select></div>
           <div class="field"><label>Shop Tier Pace</label><select id="r_shop_tier_pace" onchange="pushRandoSel(this,'shop_tier_pace')"></select></div>
+          <div class="field"><label>Shop Drip-Feed</label><select id="r_shop_drip_mode" onchange="pushRandoSel(this,'shop_drip_mode')"></select></div>
           <div class="field"><label>Economy Mode</label><select id="r_economy_mode" onchange="pushRandoSel(this,'economy_mode')"></select></div>
           <div class="field"><label>Starter Legs</label><select id="r_starter_leg_type" onchange="pushRandoSel(this,'starter_leg_type')"></select></div>
           <div class="field"><label>Starter Archetype</label><select id="r_starter_archetype" onchange="pushRandoSel(this,'starter_archetype')"></select></div>
@@ -758,10 +759,10 @@ function renderAll() {
   document.getElementById('qsStep1').classList.toggle('done', !!ST.iso_path);
   document.getElementById('diffScoreBadge').textContent = ST.compiled.difficulty_label ? ('Difficulty: ' + ST.compiled.difficulty_score + '/100 [' + ST.compiled.difficulty_label + ']') : 'Score: -';
 
-  ['shop_curve','shop_tier_pace','economy_mode','starter_leg_type','starter_archetype','manufacturer','paint_theme',
+  ['shop_curve','shop_tier_pace','shop_drip_mode','economy_mode','starter_leg_type','starter_archetype','manufacturer','paint_theme',
    'frame_chaos','weapon_chaos','fcs_chaos','weapon_stat_shuffle','ballistics_mode','physics_mode','name_tag_mode','ammo_mode','op_slot_mode'].forEach(k => {
     const mapKey = {
-      shop_curve:'shop_curves', shop_tier_pace:'shop_tier_paces', economy_mode:'economy_modes',
+      shop_curve:'shop_curves', shop_tier_pace:'shop_tier_paces', shop_drip_mode:'shop_drip_modes', economy_mode:'economy_modes',
       starter_leg_type:'starter_leg_types', starter_archetype:'starter_archetypes', manufacturer:'manufacturers',
       paint_theme:'paint_themes', frame_chaos:'chaos_levels', weapon_chaos:'chaos_levels', fcs_chaos:'fcs_chaos_modes',
       weapon_stat_shuffle:'weapon_shuffle_modes', ballistics_mode:'ballistics_modes', physics_mode:'physics_modes',
@@ -1574,7 +1575,8 @@ const TIP_MAP = {
   btnCopyCode: 'Encode your entire setup (Seed, Randomizer options, Difficulty sliders, and all custom edits) into one copy-pasteable BIGWHITE-... code.',
   btnLoadCode: 'Decode the pasted BIGWHITE-... / ACSLU3- / ACSLW2- Share Code and apply it immediately.',
   r_shop_curve: 'Parts available per shop tier: vanilla, starved (45 in Tier 0), balanced (~100 per tier), or open (210 parts in Tier 0 from Mission 1).',
-  r_shop_tier_pace: 'Missions needed to unlock Shop Tier 1 & Tier 2: vanilla (10 / 23), fast (4 / 10), or instant (1 / 2).',
+  r_shop_tier_pace: 'Controls how often bulk Shop waves unlock: vanilla (M10 / M23), fast (M4 / M10), instant (M1 / M2), waves_5 (5 waves: T1-T4 at M4/8/12/16), waves_6 (6 waves: M3/6/9/13/17), or waves_6_fast (6 rapid waves: M2/4/6/8/10).',
+  r_shop_drip_mode: 'Drip-feeds individual Shop unlocks after missions using free BND 3030/3009 slots: off, every_mission (1 part/mission M1-M30), every_2_missions (1 part every 2 missions), or double_drip (2 parts/mission M1-M19)!',
   r_economy_mode: 'Controls part prices: vanilla, poverty (starter parts capped <= vanilla starter), chaos_prices (0.25x-2.5x), dollar_store (10% cost), or hyperinflation (1.5x-4x).',
   r_starter_leg_type: 'Force your Starting AC to use a specific leg class (biped, light, mid, heavy, rj, quad, tank, hover) or any.',
   r_starter_archetype: 'Starter combat theme: standard, glass_cannon (<=8300 AP), juggernaut (>=9000 AP), blade_dancer, oops_all_rockets, one_gun_wonder, or full_arsenal.',

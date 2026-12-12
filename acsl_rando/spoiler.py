@@ -215,6 +215,22 @@ def format_spoiler(db: GamePartsDatabase, res: RandomizerResult) -> str:
         )
     lines.append("")
 
+    if res.extra_shop_waves:
+        lines.append(f"--- MULTI-WAVE SHOP RELEASES ({len(res.extra_shop_waves)} extra waves) ---")
+        for wave_idx, m_num, wave_parts in res.extra_shop_waves:
+            names = ", ".join(p.name for p in sorted(wave_parts, key=lambda x: (x.cat, x.pidx))) or "(None)"
+            lines.append(f"  Wave {wave_idx} (After Mission {m_num:2d}, {len(wave_parts):2d} parts): {names}")
+        lines.append("")
+
+    if res.drip_shop_unlocks:
+        lines.append(f"--- DRIP-FEED SHOP UNLOCKS ({len(res.drip_shop_unlocks)} parts across missions) ---")
+        for rec_idx, m_num, d_part in res.drip_shop_unlocks:
+            pr = res.price_overrides.get(d_part.key, d_part.price)
+            lines.append(
+                f"  [rec {rec_idx:3d} | Mission {m_num:2d}] {d_part.name:16s} ({d_part.cat_name:9s}, {pr:,}c)"
+            )
+        lines.append("")
+
     def _fmt_hdr_summary(hdr_128: bytes) -> str:
         slots = struct.unpack_from("<14H", hdr_128, 0)
         def _pn(si: int) -> str:
@@ -305,6 +321,14 @@ def write_json_spoiler(path: str, db: GamePartsDatabase, res: RandomizerResult) 
         },
         "starter_stash": [p.name for p in res.starter_stash],
         "shop_tiers": [[p.name for p in tier] for tier in res.shop_tiers],
+        "extra_shop_waves": [
+            {"wave_index": w_i, "mission": m_n, "parts": [p.name for p in w_p]}
+            for w_i, m_n, w_p in res.extra_shop_waves
+        ],
+        "drip_shop_unlocks": [
+            {"record_index": r_i, "mission": m_n, "part": p.name}
+            for r_i, m_n, p in res.drip_shop_unlocks
+        ],
         "unlock_3030": [
             {
                 "record_index": slot.record_index,

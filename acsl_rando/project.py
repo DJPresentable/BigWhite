@@ -78,7 +78,7 @@ def _parse_key(text: str) -> Tuple[int, int]:
 class ModProject:
     """Serializable Editor + Randomizer project (.bwmod)."""
 
-    version: str = "4.4.1"
+    version: str = "4.5.0"
     randomize_enabled: bool = True
     randomizer: RandomizerConfig = field(default_factory=RandomizerConfig)
     difficulty: DifficultyConfig = field(default_factory=DifficultyConfig)
@@ -132,7 +132,7 @@ class ModProject:
         )
 
         return cls(
-            version=str(data.get("version", "4.4.1")),
+            version=str(data.get("version", "4.5.0")),
             randomize_enabled=bool(data.get("randomize_enabled", True)),
             randomizer=rcfg,
             difficulty=dcfg,
@@ -479,6 +479,15 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
         if v != db.parts_by_key[k].price
     }
 
+    extra_shop_waves = [
+        (w_idx, w_mission, [cur_parts[p.key] for p in w_parts])
+        for w_idx, w_mission, w_parts in base_res.extra_shop_waves
+    ]
+    drip_shop_unlocks = [
+        (rec_idx, d_mission, cur_parts[p.key])
+        for rec_idx, d_mission, p in base_res.drip_shop_unlocks
+    ]
+
     compiled_res = replace(
         base_res,
         starter_ac=starter_ac,
@@ -496,6 +505,8 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
         name_overrides=eff_names,
         stat_deltas=stat_deltas,
         arena_bio_overrides=arena_bio_overrides,
+        extra_shop_waves=extra_shop_waves,
+        drip_shop_unlocks=drip_shop_unlocks,
     )
     compiled_res.difficulty = analyze_seed(db, compiled_res)
 

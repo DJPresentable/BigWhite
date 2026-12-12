@@ -55,6 +55,29 @@ def format_html_spoiler(db: GamePartsDatabase, res: RandomizerResult) -> str:
                 "orig": "-",
                 "where": f"{tname} ({eff_price:,}c)",
             })
+    for w_idx, w_mission, w_parts in getattr(res, "extra_shop_waves", ()):
+        for p in sorted(w_parts, key=lambda x: (x.cat, x.pidx)):
+            eff_price = res.price_overrides.get(p.key, p.price)
+            prog_rows.append({
+                "id": f"w{w_idx}:{p.cat}:{p.pidx}",
+                "bucket": f"Wave {w_idx}",
+                "kind": "shop",
+                "part": disp_name(p),
+                "cat": p.cat_name,
+                "orig": "-",
+                "where": f"Shop Wave {w_idx} - Mission {w_mission} ({eff_price:,}c)",
+            })
+    for d_rec, d_mission, p in getattr(res, "drip_shop_unlocks", ()):
+        eff_price = res.price_overrides.get(p.key, p.price)
+        prog_rows.append({
+            "id": f"drip:{d_rec}:{p.cat}:{p.pidx}",
+            "bucket": "Drip Shop",
+            "kind": "shop",
+            "part": disp_name(p),
+            "cat": p.cat_name,
+            "orig": "-",
+            "where": f"[rec {d_rec}] After Mission {d_mission} ({eff_price:,}c)",
+        })
     for slot, new_p in res.unlock_3030_map:
         orig = db.parts_by_key[(slot.orig_cat, slot.orig_pidx)]
         eff_mode = res.unlock_3030_modes.get(slot.record_index, slot.mode)

@@ -135,6 +135,17 @@ def analyze_seed(db: GamePartsDatabase, res: "RandomizerResult") -> SeedDifficul
                 if ti == 2:
                     prog_pts += weight_by_name[p.name] * 0.7
 
+    for w_idx, w_m, w_parts in getattr(res, "extra_shop_waves", ()):
+        for p in w_parts:
+            if p.name in KEY_CARRY_NAMES and p.name not in loc_map:
+                loc_map[p.name] = f"Shop Wave {w_idx} (Mission {w_m})"
+                prog_pts += weight_by_name[p.name] * 0.75
+
+    for _rec, d_m, p in getattr(res, "drip_shop_unlocks", ()):
+        if p.name in KEY_CARRY_NAMES and p.name not in loc_map:
+            loc_map[p.name] = f"Shop Drip-Feed (Mission {d_m})"
+            prog_pts += weight_by_name[p.name] * 0.75
+
     for slot, p in res.unlock_3030_map:
         if p.name in KEY_CARRY_NAMES and p.key not in starter_and_stash:
             loc_map[p.name] = f"ID=3030 ({get_unlock_3030_hint(slot.record_index)})"

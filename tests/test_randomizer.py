@@ -33,7 +33,10 @@ from acsl_rando.mips_patch import (
     HOOK_REGISTER_REWARD_VA,
     HOOK_STARTER_STASH_VA,
     HOOK_VM_PICKUP_VA,
+    MULTI_SHOP_TIERS_VA,
     ORIG_REG_REWARD_SITE_VA,
+    ORIG_SHOP_TIER_ADDIU_VA,
+    ORIG_SHOP_TIER_LUI_VA,
     ORIG_STARTER_INIT_RET_VA,
     ORIG_VM_PICKUP_SITE_VA,
     REMAP_TABLE_VA,
@@ -96,6 +99,7 @@ from acsl_rando.parts_db import (
     PHYSICS_MODES,
     POVERTY_EXTRA_SLOT_CAP,
     SHOP_CURVES,
+    SHOP_DRIP_MODES,
     SHOP_TIER_BUF_SIZE,
     SHOP_TIER_PACES,
     SHOP_TIER_VAS,
@@ -1318,6 +1322,105 @@ def test_v440_custom_clone_army_and_ui(db):
     print("[PASS] v4.4.0 Custom Clone Army (custom 14 slots, paint, OP-I 0xFFFF, AI donor) Share Code & ISO verified")
 
 
+def test_v450_multi_wave_and_drip_shop_unlocks(db):
+    # Verify all 6 shop_tier_paces and all 4 shop_drip_modes preserve strict 428 uniqueness
+    for pace in SHOP_TIER_PACES:
+        for drip in SHOP_DRIP_MODES:
+            cfg = RandomizerConfig(
+                seed=f"V45_{pace}_{drip}",
+                shop_curve="balanced",
+                shop_tier_pace=pace,
+                shop_drip_mode=drip,
+                starter_back_second_copy=False,
+                weighted_tiers=True,
+            )
+            res = randomize_game(db, cfg)
+            assert _is_legal_starter(res.starter_ac, cfg.en_margin)
+            all_keys = (
+                {p.key for p in res.starter_ac.equipped_parts}
+                | {p.key for p in res.starter_stash}
+                | {p.key for tier in res.shop_tiers for p in tier}
+                | {p.key for _w_i, _w_m, w_p in res.extra_shop_waves for p in w_p}
+                | {p.key for _r_i, _d_m, p in res.drip_shop_unlocks}
+                | {p.key for _s, p in res.unlock_3030_map}
+                | {np.key for _op, np in res.hidden_map}
+            )
+            assert len(all_keys) == 428, f"Expected 428 unique parts for ({pace}, {drip}), got {len(all_keys)}"
+
+    # End-to-end ISO patch with 6 bulk shop waves + double_drip (38 individual mission unlocks)
+    cfg = RandomizerConfig(
+        seed="V450_E2E_WAVES",
+        shop_curve="balanced",
+        shop_tier_pace="waves_6",
+        shop_drip_mode="double_drip",
+        weighted_tiers=True,
+        starter_stash_count=4,
+    )
+    proj = ModProject(randomizer=cfg)
+    decoded = decode_project_code(encode_project_code(proj))
+    assert decoded.randomizer.shop_tier_pace == "waves_6"
+    assert decoded.randomizer.shop_drip_mode == "double_drip"
+
+    cp = compile_project(db, decoded)
+    res = cp.result
+    assert len(res.extra_shop_waves) == 3  # Waves 3, 4, 5 (M9, M13, M17)
+    assert len(res.drip_shop_unlocks) == 38
+
+    with tempfile.TemporaryDirectory() as td:
+        out_iso = os.path.join(td, "v450_waves.iso")
+        final_iso, _sp = build_compiled_iso(ISO_PATH, out_iso, db, cp)
+        with SilentLineIso(final_iso) as piso:
+            elf = piso.read_elf()
+            # Verify relocated 0x25A8E0 (lui v1, 0x0058) and 0x25A8E8 (addiu v0, v1, 0x4A80)
+            w_lui = struct.unpack_from("<I", elf, ORIG_SHOP_TIER_LUI_VA - ELF_VA_TO_FOFF_DELTA)[0]
+            w_add = struct.unpack_from("<I", elf, ORIG_SHOP_TIER_ADDIU_VA - ELF_VA_TO_FOFF_DELTA)[0]
+            assert w_lui == 0x3C030058 and w_add == 0x24624A80
+
+            # Read back all 6 shop tier tables from relocated MULTI_SHOP_TIERS_VA
+            parsed_shop_keys = set()
+            for t_i in range(6):
+                t_items = parse_shop_tier_table(elf, MULTI_SHOP_TIERS_VA + t_i * SHOP_TIER_BUF_SIZE)
+                expected_cnt = len({p.key for p in (res.shop_tiers[t_i] if t_i < 3 else res.extra_shop_waves[t_i - 3][2])})
+                assert len(t_items) == expected_cnt
+                parsed_shop_keys.update(t_items)
+
+            # Verify BND 3030 waves (45, 46, 87, 88, 89) and 38 drip records (90..127)
+            b3030 = piso.read_bnd(BND_UNLOCK_ID)
+            for rec_i, exp_tier, exp_m in ((45, 1, 3), (46, 2, 6), (87, 3, 9), (88, 4, 13), (89, 5, 17)):
+                off = rec_i * 0x40
+                assert b3030[off] == 0 and b3030[off + 1] == 1
+                assert b3030[off + 2] == 15 and b3030[off + 3] == exp_tier
+                assert struct.unpack_from("<I", b3030, off + 48)[0] == exp_m
+
+            for idx, (rec_i, exp_m, d_part) in enumerate(res.drip_shop_unlocks):
+                assert rec_i == 90 + idx
+                off = rec_i * 0x40
+                assert b3030[off] == 0 and b3030[off + 1] == 1
+                assert b3030[off + 2] == d_part.cat + 1 and b3030[off + 3] == d_part.pidx
+                assert b3030[off + 4] == 1 and b3030[off + 5] == rec_i
+                assert struct.unpack_from("<I", b3030, off + 48)[0] == exp_m
+
+            # Verify BND 3009 mail slots 87..89 (waves) & 90..127 (drip)
+            b3009 = piso.read_bnd(BND_MAIL_ID)
+            for rec_i in (87, 88, 89, 90, 127):
+                mo = rec_i * MAIL_RECORD_SIZE
+                subj = b3009[mo + 0x40: mo + 0x60].split(b"\x00", 1)[0].decode("ascii")
+                body = b3009[mo + 0x80: mo + 0x200].split(b"\x00", 1)[0].decode("ascii")
+                assert len(subj) >= 5 and "Shop" in body
+
+        # Vanilla 3-tier ISO must leave 0x25A8E0 untouched (lui v1, 0x004F)
+        van_iso = os.path.join(td, "v450_vanilla_3tier.iso")
+        van_cp = compile_project(db, ModProject(randomizer=RandomizerConfig(seed="VAN3", shop_tier_pace="fast", shop_drip_mode="every_mission")))
+        final_van, _sp2 = build_compiled_iso(ISO_PATH, van_iso, db, van_cp)
+        with SilentLineIso(final_van) as piso_v:
+            elf_v = piso_v.read_elf()
+            assert struct.unpack_from("<I", elf_v, ORIG_SHOP_TIER_LUI_VA - ELF_VA_TO_FOFF_DELTA)[0] == 0x3C03004F
+            b3030_v = piso_v.read_bnd(BND_UNLOCK_ID)
+            assert struct.unpack_from("<I", b3030_v, 90 * 0x40 + 48)[0] == 1
+
+    print("[PASS] v4.5.0 Multi-Wave Shop Tiers (5/6 waves relocated ELF) and Drip-Feed Unlocks (BND 3030/3009 slots 87..127) verified")
+
+
 def test_studio_http_api(db):
     session = StudioSession(initial_iso=ISO_PATH, skip_update_check=True)
     srv = make_studio_server(session, port=0)
@@ -1334,12 +1437,15 @@ def test_studio_http_api(db):
         assert "btnToggleInlineHelp" in html_page and "btnOpenGuide" in html_page
         assert "optionGuideModal" in html_page and "customCloneCard" in html_page
         assert "show-inline-help" in html_page and "checkUpdatesNow" in html_page
+        assert "r_shop_drip_mode" in html_page
 
         upd = json.loads(urllib.request.urlopen(f"{base}/api/update-status").read().decode("utf-8"))
         assert upd["current_version"] == __version__ and upd["available"] is False and upd["checking"] is False
 
         state = json.loads(urllib.request.urlopen(f"{base}/api/state").read().decode("utf-8"))
         assert "rags_to_raven" in state["options"]["mode_presets"]
+        assert len(state["options"]["shop_tier_paces"]) == 6
+        assert len(state["options"]["shop_drip_modes"]) == 4
         assert len(state["options"]["ai_chaos_modes"]) == 6
         assert len(state["options"]["clone_army_modes"]) == 4 and "custom_clone" in state["options"]["clone_army_modes"]
         assert len(state["options"]["clone_custom_opi_modes"]) == 4
@@ -1422,5 +1528,6 @@ if __name__ == "__main__":
     test_experimental_lab_elf_floats_and_e2e(database)
     test_v430_experimental_ai_physics_clones_and_bonus(database)
     test_v440_custom_clone_army_and_ui(database)
+    test_v450_multi_wave_and_drip_shop_unlocks(database)
     test_studio_http_api(database)
     print("\nALL BIGWHITE TESTS PASSED!")

@@ -24,6 +24,7 @@ from .parts_db import (
     MAIL_RECORD_SIZE,
     MISSION_PAY_OFF,
     MISSION_REC_SIZE,
+    SHOP_TIER_BUF_SIZE,
     SHOP_TIER_PACES,
     GamePartsDatabase,
     Part,
@@ -36,7 +37,11 @@ from .parts_db import (
 REMAP_TABLE_VA = 0x00584810
 REMAP_TABLE_MAX_BYTES = 480
 STASH_TABLE_VA = 0x00584A00
-STASH_TABLE_MAX_BYTES = 256
+STASH_TABLE_MAX_BYTES = 64
+MULTI_SHOP_TIERS_VA = 0x00584A80
+MULTI_SHOP_TIERS_MAX = 6
+ORIG_SHOP_TIER_LUI_VA = 0x0025A8E0
+ORIG_SHOP_TIER_ADDIU_VA = 0x0025A8E8
 
 # Dead JP HDD installer code cave StartInstlCpyStepCopyParts (952 bytes unused: 0x0019F0C8..0x0019F480)
 CODE_CAVE_VA = 0x0019F0C8
@@ -71,6 +76,9 @@ _SHOP_TIER_PACE_THRESHOLDS: Dict[str, Dict[int, Tuple[int, int, int]]] = {
     "vanilla": {45: (48, 10, 10), 46: (48, 23, 23)},
     "fast": {45: (48, 10, 4), 46: (48, 23, 10)},
     "instant": {45: (48, 10, 1), 46: (48, 23, 2)},
+    "waves_5": {45: (48, 10, 4), 46: (48, 23, 8)},
+    "waves_6": {45: (48, 10, 3), 46: (48, 23, 6)},
+    "waves_6_fast": {45: (48, 10, 2), 46: (48, 23, 4)},
 }
 
 # Register indices
@@ -434,6 +442,42 @@ def _build_unlock_mail_body(
     return raw + b"\x00" * (max_body - len(raw))
 
 
+def _build_custom_mail_record(
+    template_rec: bytes,
+    cat_byte: int,
+    pidx_byte: int,
+    qty_byte: int,
+    mission_num: int,
+    subject: str,
+    body_lines: List[str],
+) -> bytes:
+    """Populate a BND 3009 mail record cloned from a shop-unlock template (slot 45)."""
+    rec = bytearray(template_rec)
+    rec[0:16] = b"\x00" * 16
+    rec[0] = 2
+    rec[3] = 1
+    rec[4] = cat_byte
+    rec[5] = pidx_byte
+    rec[6] = 1
+    rec[8] = qty_byte
+    struct.pack_into("<I", rec, 0x30, mission_num)
+
+    subj_b = subject.encode("ascii", errors="replace")[:31]
+    rec[0x40:0x60] = subj_b + b"\x00" * (32 - len(subj_b))
+    sender_b = b"Global Cortex"
+    rec[0x60:0x80] = sender_b + b"\x00" * (32 - len(sender_b))
+
+    wrapped: List[str] = []
+    for ln in body_lines:
+        wrapped.extend(_wrap_mail_line(ln))
+    body_b = "<BR>".join(wrapped).encode("ascii", errors="replace")
+    max_body = MAIL_RECORD_SIZE - 0x80
+    if len(body_b) >= max_body:
+        body_b = body_b[: max_body - 1]
+    rec[0x80:MAIL_RECORD_SIZE] = body_b + b"\x00" * (max_body - len(body_b))
+    return bytes(rec)
+
+
 def build_patches(
     db: GamePartsDatabase,
     starter_slots: List[int],
@@ -459,6 +503,8 @@ def build_patches(
     opponent_ai_overrides: Dict[int, bytes] | None = None,
     extra_elf_patches: Dict[int, bytes] | None = None,
     extra_bnd_patches: Dict[int, bytes] | None = None,
+    extra_shop_waves: List[Tuple[int, int, List[Part]]] | None = None,
+    drip_shop_unlocks: List[Tuple[int, int, Part]] | None = None,
 ) -> Tuple[Dict[int, bytes], Dict[int, bytes], Dict[int, List[Tuple[int, bytes]]]]:
     """Construct verified ELF, full BND, and in-place BND sub-patches for Ultra Edition."""
     pace = (shop_tier_pace or "vanilla").strip().lower()
@@ -478,9 +524,27 @@ def build_patches(
 
     # ELF patches keyed by ELF file offset
     elf_patches: Dict[int, bytes] = {}
-    for tier_idx, tier_parts in enumerate(shop_tiers):
-        foff = SHOP_TIER_VAS[tier_idx] - ELF_VA_TO_FOFF_DELTA
-        elf_patches[foff] = encode_shop_tier_table([p.key for p in tier_parts])
+    if extra_shop_waves:
+        if len(extra_shop_waves) > 3:
+            raise ValueError(f"At most 3 extra shop waves supported (got {len(extra_shop_waves)})")
+        elf_patches[ORIG_SHOP_TIER_LUI_VA - ELF_VA_TO_FOFF_DELTA] = struct.pack(
+            "<I", _lui(V1, (MULTI_SHOP_TIERS_VA >> 16) & 0xFFFF)
+        )
+        elf_patches[ORIG_SHOP_TIER_ADDIU_VA - ELF_VA_TO_FOFF_DELTA] = struct.pack(
+            "<I", _addiu(V0, V1, MULTI_SHOP_TIERS_VA & 0xFFFF)
+        )
+        for tier_idx, tier_parts in enumerate(shop_tiers):
+            foff = (MULTI_SHOP_TIERS_VA + tier_idx * SHOP_TIER_BUF_SIZE) - ELF_VA_TO_FOFF_DELTA
+            elf_patches[foff] = encode_shop_tier_table([p.key for p in tier_parts])
+        for tier_idx, _m_num, wave_parts in extra_shop_waves:
+            if not (3 <= tier_idx < MULTI_SHOP_TIERS_MAX):
+                raise ValueError(f"Invalid extra shop wave tier_idx: {tier_idx}")
+            foff = (MULTI_SHOP_TIERS_VA + tier_idx * SHOP_TIER_BUF_SIZE) - ELF_VA_TO_FOFF_DELTA
+            elf_patches[foff] = encode_shop_tier_table([p.key for p in wave_parts])
+    else:
+        for tier_idx, tier_parts in enumerate(shop_tiers):
+            foff = SHOP_TIER_VAS[tier_idx] - ELF_VA_TO_FOFF_DELTA
+            elf_patches[foff] = encode_shop_tier_table([p.key for p in tier_parts])
 
     elf_patches[REMAP_TABLE_VA - ELF_VA_TO_FOFF_DELTA] = remap_bytes
     elf_patches[HOOK_VM_PICKUP_VA - ELF_VA_TO_FOFF_DELTA] = hook1
@@ -539,6 +603,35 @@ def build_patches(
                 raise ValueError(f"Shop tier pace mismatch at rec {rec_idx}+{rel}: got {b3030[pos]}, expected {old_v}")
             b3030[pos] = new_v
 
+    if extra_shop_waves:
+        for tier_idx, mission_num, _wave_parts in extra_shop_waves:
+            rec_idx = 84 + tier_idx
+            if not (87 <= rec_idx <= 89):
+                raise ValueError(f"Extra shop wave rec_idx out of range 87..89: {rec_idx}")
+            off = rec_idx * 0x40
+            b3030[off: off + 0x40] = b"\x00" * 0x40
+            b3030[off + 1] = 1
+            b3030[off + 2] = 15
+            b3030[off + 3] = tier_idx
+            b3030[off + 4] = 1
+            b3030[off + 5] = rec_idx
+            b3030[off + 6] = 0
+            struct.pack_into("<I", b3030, off + 48, mission_num)
+
+    if drip_shop_unlocks:
+        for rec_idx, mission_num, d_part in drip_shop_unlocks:
+            if not (90 <= rec_idx < MAIL_COUNT):
+                raise ValueError(f"Drip unlock rec_idx out of range 90..127: {rec_idx}")
+            off = rec_idx * 0x40
+            b3030[off: off + 0x40] = b"\x00" * 0x40
+            b3030[off + 1] = 1
+            b3030[off + 2] = d_part.cat + 1
+            b3030[off + 3] = d_part.pidx
+            b3030[off + 4] = 1
+            b3030[off + 5] = rec_idx
+            b3030[off + 6] = 2 if d_part.is_single_back else 1
+            struct.pack_into("<I", b3030, off + 48, mission_num)
+
     bnd_patches: Dict[int, bytes] = {
         BND_STARTER_ID: bytes(b3002),
         BND_STARTER_ALT_ID: bytes(b3090),
@@ -548,6 +641,7 @@ def build_patches(
     if db.raw_mail_3009 and len(db.raw_mail_3009) >= MAIL_COUNT * MAIL_RECORD_SIZE:
         b3009 = bytearray(db.raw_mail_3009)
         disp_names = name_overrides or {}
+        tmpl_45 = bytes(b3009[45 * MAIL_RECORD_SIZE: 46 * MAIL_RECORD_SIZE])
         for rec_idx, new_part in unlock_3030_map:
             off = rec_idx * 0x40
             mail_id = b3030[off + 5]
@@ -563,6 +657,38 @@ def build_patches(
             b3009[mo + 0x80: mo + MAIL_RECORD_SIZE] = _build_unlock_mail_body(
                 rec_idx, new_part, part_disp, eff_mode
             )
+        if extra_shop_waves:
+            for tier_idx, mission_num, wave_parts in extra_shop_waves:
+                rec_idx = 84 + tier_idx
+                mo = rec_idx * MAIL_RECORD_SIZE
+                b3009[mo: mo + MAIL_RECORD_SIZE] = _build_custom_mail_record(
+                    tmpl_45,
+                    cat_byte=15,
+                    pidx_byte=tier_idx,
+                    qty_byte=0,
+                    mission_num=mission_num,
+                    subject=f"New Parts Available (Wave {tier_idx})",
+                    body_lines=[
+                        f"Following Mission {mission_num}, {len(wave_parts)} new parts",
+                        "have been released to the AC Part Shop.",
+                    ],
+                )
+        if drip_shop_unlocks:
+            for rec_idx, mission_num, d_part in drip_shop_unlocks:
+                mo = rec_idx * MAIL_RECORD_SIZE
+                p_disp = disp_names.get(d_part.key, d_part.name).encode("ascii", errors="replace").decode("ascii").strip()
+                b3009[mo: mo + MAIL_RECORD_SIZE] = _build_custom_mail_record(
+                    tmpl_45,
+                    cat_byte=d_part.cat + 1,
+                    pidx_byte=d_part.pidx,
+                    qty_byte=(2 if d_part.is_single_back else 1),
+                    mission_num=mission_num,
+                    subject=f"Shop Restock (Mission {mission_num})",
+                    body_lines=[
+                        f"New shipment arrived after Mission {mission_num}:",
+                        f"Unlocked: {p_disp} [{d_part.cat_name}] is now available in the Shop.",
+                    ],
+                )
         bnd_patches[BND_MAIL_ID] = bytes(b3009)
 
     if arena_ladder_order or arena_bio_overrides or arena_prize_overrides or arena_pilot_name_overrides:
