@@ -19,7 +19,8 @@
 2. **Pick your own clean USA *Silent Line: Armored Core* ISO** (`SLUS-20644`) using **Browse ISO** at the top. *(Your original ISO is never modified — BigWhite always writes a separate copy.)*
 3. **Pick a preset, tweak difficulty or parts, and click `Build ISO`** — load the generated `.iso` into **PCSX2** or PS2 hardware and play!
 
-> **PCSX2 Save Safety:** Patched ISOs automatically use disc ID `ACSL_RND.01` and volume label `BIGWHITE_<SEED>`, keeping memory-card saves and PCSX2 game settings separate from vanilla *Silent Line*.
+- **Automatic Updates:** `BigWhite.exe` automatically checks GitHub Releases on startup and installs newer versions seamlessly (pass `--no-update-check` to skip).
+- **PCSX2 Save Safety:** Patched ISOs automatically use disc ID `ACSL_RND.01` and volume label `BIGWHITE_<SEED>`, keeping memory-card saves and PCSX2 game settings separate from vanilla *Silent Line*.
 
 ---
 

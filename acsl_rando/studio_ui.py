@@ -131,7 +131,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
 <body>
 <header class="topbar">
   <div class="bar-group">
-    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill">v4.0.0</span></div>
+    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill">v4.1.0</span></div>
     <select id="engineModeSel" onchange="toggleRandomizeMode()">
       <option value="1">Mode: Randomizer + Editor</option>
       <option value="0">Mode: Pure Editor (Vanilla Base)</option>
@@ -158,6 +158,14 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
 </nav>
 
 <main class="main">
+  <div class="banner" id="updateBanner" style="display:none;">
+    <span id="updateBannerMsg">A new version of BigWhite is available!</span>
+    <div class="bar-group">
+      <button class="primary" id="btnInstallUpdate" onclick="installUpdateNow()">Install &amp; Restart</button>
+      <a id="updateReleaseLink" href="#" target="_blank" rel="noopener"><button type="button">Release Notes</button></a>
+      <button onclick="document.getElementById('updateBanner').style.display='none'">Dismiss</button>
+    </div>
+  </div>
   <div class="banner" id="restoreBanner" style="display:none;">
     <span>Welcome back! You have auto-saved tweaks from your previous BigWhite session in this browser.</span>
     <div class="bar-group">
@@ -523,6 +531,24 @@ async function refreshState() {
   ST = await api('/api/state');
   renderAll();
   checkAutoSaveBanner();
+  checkWebUpdateBanner();
+}
+async function checkWebUpdateBanner() {
+  try {
+    const u = await api('/api/update-status');
+    if (!u || !u.available) return;
+    document.getElementById('updateBannerMsg').textContent = `New BigWhite ${u.tag_name} is available (currently v${u.current_version}).`;
+    document.getElementById('updateReleaseLink').href = u.release_url || '#';
+    document.getElementById('btnInstallUpdate').style.display = u.frozen ? 'inline-block' : 'none';
+    document.getElementById('updateBanner').style.display = 'flex';
+  } catch (e) {}
+}
+async function installUpdateNow() {
+  try {
+    toast('Downloading update & restarting BigWhite...');
+    await api('/api/install-update', {});
+    document.getElementById('updateBannerMsg').textContent = 'Update downloaded! Restarting BigWhite.exe...';
+  } catch (e) { toast(e.message); }
 }
 
 function renderAll() {

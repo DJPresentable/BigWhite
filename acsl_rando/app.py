@@ -26,6 +26,7 @@ from .mips_patch import build_patches
 from .pack import generate_tournament_pack
 from .project import ModProject, compile_project
 from .studio_server import build_compiled_iso, run_studio_server
+from .updater import auto_update_on_startup, check_for_update
 from .parts_db import (
     AMMO_MODES,
     BALLISTICS_MODES,
@@ -298,11 +299,24 @@ def run_cli(argv: list[str]) -> int:
     parser.add_argument("--enemy-ac-opi", choices=ENEMY_OPI_MODES, default="vanilla", help="Enemy AC OP-INTENSIFY override")
     parser.add_argument("--enemy-ac-ai", choices=ENEMY_AI_MODES, default="vanilla", help="Enemy AC AI brain override")
     parser.add_argument("--dry-run", action="store_true", help="Validate & print summary without writing ISO")
+    parser.add_argument("--check-update", action="store_true", help="Check GitHub Releases for a newer BigWhite version and exit")
+    parser.add_argument("--no-update-check", action="store_true", help="Skip automatic GitHub update check on launch")
 
     args = parser.parse_args(argv)
+    if args.check_update:
+        info = check_for_update(current_version=__version__, timeout=5.0)
+        if info is None:
+            print(f"BigWhite v{__version__} is up to date (or GitHub Releases could not be reached).")
+        else:
+            print(f"Update available: v{info.current_version} -> {info.tag_name} ({info.release_url})")
+        return 0
     if args.tkinter:
+        if not args.no_update_check and auto_update_on_startup(extra_args=argv):
+            return 0
         return run_gui()
     if args.studio:
+        if not args.no_update_check and auto_update_on_startup(extra_args=argv):
+            return 0
         return run_studio_server(initial_iso=args.iso if (args.iso and os.path.isfile(args.iso)) else "", port=args.port)
 
     if not args.iso or not os.path.isfile(args.iso):
@@ -1313,4 +1327,6 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if args:
         return run_cli(args)
+    if auto_update_on_startup():
+        return 0
     return run_studio_server(initial_iso=find_default_iso(), port=0, open_browser=True)

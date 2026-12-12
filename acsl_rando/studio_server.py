@@ -70,12 +70,24 @@ from .spoiler import (
     write_spoiler,
 )
 from .studio_ui import STUDIO_HTML
+from .updater import (
+    SKIP_UPDATE_ENV,
+    UpdateInfo,
+    check_for_update,
+    download_update_binary,
+    launch_windows_swap_and_restart,
+)
 
 
 class StudioSession:
     """Thread-safe in-memory state holder for one Silent Line Studio session."""
 
-    def __init__(self, initial_iso: str = "", initial_project: Optional[ModProject] = None):
+    def __init__(
+        self,
+        initial_iso: str = "",
+        initial_project: Optional[ModProject] = None,
+        skip_update_check: bool = False,
+    ):
         self._lock = threading.Lock()
         self.iso_path = os.path.abspath(initial_iso) if initial_iso and os.path.isfile(initial_iso) else ""
         self.db: Optional[GamePartsDatabase] = load_database_from_iso(self.iso_path) if self.iso_path else None
@@ -90,6 +102,28 @@ class StudioSession:
         self.build_message = "Ready."
         self.build_error = ""
         self.build_log = ""
+        self.update_info: Optional[UpdateInfo] = None
+        if not skip_update_check and os.environ.get(SKIP_UPDATE_ENV) != "1":
+            threading.Thread(target=self._bg_check_update, daemon=True).start()
+
+    def _bg_check_update(self) -> None:
+        info = check_for_update(current_version=__version__, timeout=3.5)
+        with self._lock:
+            self.update_info = info
+
+    def update_status_payload(self) -> Dict[str, Any]:
+        import sys
+        with self._lock:
+            info = self.update_info
+        return {
+            "available": info is not None,
+            "frozen": bool(sys.platform == "win32" and getattr(sys, "frozen", False)),
+            "current_version": __version__,
+            "latest_version": info.latest_version if info else __version__,
+            "tag_name": info.tag_name if info else f"v{__version__}",
+            "release_url": info.release_url if info else "",
+            "asset_size": info.asset_size if info else 0,
+        }
 
     def load_iso(self, iso_path: str) -> None:
         clean = os.path.abspath(iso_path)
@@ -541,6 +575,8 @@ def make_studio_server(session: StudioSession, port: int = 0) -> ThreadingHTTPSe
                     self.wfile.write(raw)
                 elif self.path == "/api/state":
                     self._send_json(200, session.state_payload())
+                elif self.path == "/api/update-status":
+                    self._send_json(200, session.update_status_payload())
                 elif self.path == "/api/build-status":
                     with session._lock:
                         self._send_json(200, {
@@ -595,6 +631,18 @@ def make_studio_server(session: StudioSession, port: int = 0) -> ThreadingHTTPSe
                         session.project = loaded
                         session.recompile()
                     self._send_json(200, session.state_payload())
+                elif self.path == "/api/install-update":
+                    import sys
+                    if not (sys.platform == "win32" and getattr(sys, "frozen", False)):
+                        raise ValueError("One-click update is only supported in the BigWhite.exe Windows app.")
+                    with session._lock:
+                        info = session.update_info
+                    if info is None:
+                        raise ValueError("No newer BigWhite release available.")
+                    staged = download_update_binary(info, sys.executable)
+                    launch_windows_swap_and_restart(staged, current_exe=sys.executable)
+                    threading.Timer(0.35, lambda: os._exit(0)).start()
+                    self._send_json(200, {"ok": True, "restarting": True, "tag_name": info.tag_name})
                 elif self.path == "/api/hunt":
                     with session._lock:
                         if session.db is None:

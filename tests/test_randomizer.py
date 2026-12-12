@@ -11,6 +11,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from acsl_rando import __version__
 from acsl_rando.analyzer import hunt_seeds
 from acsl_rando.hints import HIDDEN_PART_HINTS, UNLOCK_3030_HINTS
 from acsl_rando.iso_bnd import (
@@ -48,6 +49,13 @@ from acsl_rando.html_spoiler import format_html_spoiler
 from acsl_rando.pack import generate_tournament_pack
 from acsl_rando.project import ModProject, compile_project
 from acsl_rando.studio_server import StudioSession, build_compiled_iso, make_studio_server
+from acsl_rando.updater import (
+    build_windows_swap_script,
+    check_for_update,
+    download_update_binary,
+    is_newer_version,
+    parse_version,
+)
 from acsl_rando.parts_db import (
     ARENA_BIO_BND_START,
     ARENA_LADDER_COUNT,
@@ -986,8 +994,87 @@ def test_bigwhite_share_code_roundtrip(db):
     print(f"[PASS] BIGWHITE-... full-project Share Code round-trip ({len(code)} chars) + legacy ACSLU3 fallback verified")
 
 
+def test_auto_updater_version_download_and_swap():
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    assert parse_version("v4.1.0") == (4, 1, 0)
+    assert parse_version("4.0.0-studio") == (4, 0, 0)
+    assert is_newer_version("v4.1.0", "4.0.0") is True
+    assert is_newer_version("v4.0.0", "4.0.0") is False
+    assert is_newer_version("v3.9.9", "4.0.0") is False
+
+    valid_pe = b"MZ" + b"\x90" * 510
+    bad_pe = b"<html>not an exe</html>"
+    state = {"tag": "v9.9.9", "bin": valid_pe}
+
+    class MockGH(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            return
+
+        def do_GET(self):
+            if self.path == "/releases/latest":
+                payload = json.dumps({
+                    "tag_name": state["tag"],
+                    "html_url": "https://github.com/DJPresentable/BigWhite/releases/latest",
+                    "draft": False,
+                    "prerelease": False,
+                    "assets": [{
+                        "name": "BigWhite.exe",
+                        "size": len(state["bin"]),
+                        "browser_download_url": f"http://127.0.0.1:{srv.server_address[1]}/BigWhite.exe",
+                    }],
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            elif self.path == "/BigWhite.exe":
+                raw = state["bin"]
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), MockGH)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        info = check_for_update(current_version=__version__, api_url=f"{base}/releases/latest", allow_local_host=True)
+        assert info is not None and info.tag_name == "v9.9.9" and info.asset_size == len(valid_pe)
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_exe = os.path.join(td, "BigWhite.exe")
+            staged = download_update_binary(info, fake_exe, allow_local_host=True)
+            assert os.path.isfile(staged) and open(staged, "rb").read() == valid_pe
+
+            # Reject corrupt non-MZ payload and clean up staged file
+            state["bin"] = bad_pe
+            info_bad = check_for_update(current_version=__version__, api_url=f"{base}/releases/latest", allow_local_host=True)
+            assert info_bad is not None
+            try:
+                download_update_binary(info_bad, fake_exe, allow_local_host=True)
+                raise AssertionError("Expected ValueError on non-MZ payload")
+            except ValueError:
+                assert not os.path.isfile(staged)
+
+        state["tag"] = f"v{__version__}"
+        assert check_for_update(current_version=__version__, api_url=f"{base}/releases/latest", allow_local_host=True) is None
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    script = build_windows_swap_script(1234, r"C:\Apps\BigWhite.exe", r"C:\Apps\BigWhite.exe.new", ["--studio"])
+    assert "BIGWHITE_SKIP_UPDATE=1" in script and "move /Y" in script and 'start ""' in script
+    print("[PASS] Auto-updater version comparison, mock GitHub download + MZ validation, and swap script verified")
+
+
 def test_studio_http_api(db):
-    session = StudioSession(initial_iso=ISO_PATH)
+    session = StudioSession(initial_iso=ISO_PATH, skip_update_check=True)
     srv = make_studio_server(session, port=0)
     port = srv.server_address[1]
     t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -997,6 +1084,9 @@ def test_studio_http_api(db):
         html_page = urllib.request.urlopen(f"{base}/").read().decode("utf-8")
         assert "BIGWHITE" in html_page and "data:image/png;base64," in html_page
         assert "bwTooltip" in html_page and "helpBar" in html_page and "TIP_MAP" in html_page
+
+        upd = json.loads(urllib.request.urlopen(f"{base}/api/update-status").read().decode("utf-8"))
+        assert upd["current_version"] == __version__ and upd["available"] is False
 
         state = json.loads(urllib.request.urlopen(f"{base}/api/state").read().decode("utf-8"))
         assert len(state["parts"]) == 428 and len(state["missions"]) == 34 and len(state["arena_ladder"]) == 41
@@ -1056,5 +1146,6 @@ if __name__ == "__main__":
     test_combat_weapon_bnd_mirroring(database)
     test_studio_difficulty_project_and_iso_e2e(database)
     test_bigwhite_share_code_roundtrip(database)
+    test_auto_updater_version_download_and_swap()
     test_studio_http_api(database)
     print("\nALL BIGWHITE TESTS PASSED!")
