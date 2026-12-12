@@ -1107,6 +1107,7 @@ def test_auto_updater_version_download_and_swap():
 
     script = build_windows_swap_script(1234, r"C:\Apps\BigWhite.exe", r"C:\Apps\BigWhite.exe.new", ["--studio"])
     assert "BIGWHITE_SKIP_UPDATE=1" in script and "move /Y" in script and 'start ""' in script
+    assert "ping -n 2 127.0.0.1" in script and "ping -n 1" not in script
     print("[PASS] Auto-updater version comparison, mock GitHub download + MZ validation, and swap script verified")
 
 
@@ -1332,10 +1333,10 @@ def test_studio_http_api(db):
         assert "exp_ai_chaos_mode" in html_page and "exp_heaven_or_hell" in html_page
         assert "btnToggleInlineHelp" in html_page and "btnOpenGuide" in html_page
         assert "optionGuideModal" in html_page and "customCloneCard" in html_page
-        assert "show-inline-help" in html_page
+        assert "show-inline-help" in html_page and "checkUpdatesNow" in html_page
 
         upd = json.loads(urllib.request.urlopen(f"{base}/api/update-status").read().decode("utf-8"))
-        assert upd["current_version"] == __version__ and upd["available"] is False
+        assert upd["current_version"] == __version__ and upd["available"] is False and upd["checking"] is False
 
         state = json.loads(urllib.request.urlopen(f"{base}/api/state").read().decode("utf-8"))
         assert "rags_to_raven" in state["options"]["mode_presets"]

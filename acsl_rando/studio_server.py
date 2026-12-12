@@ -112,20 +112,34 @@ class StudioSession:
         self.build_error = ""
         self.build_log = ""
         self.update_info: Optional[UpdateInfo] = None
-        if not skip_update_check and os.environ.get(SKIP_UPDATE_ENV) != "1":
+        self.update_checked: bool = bool(skip_update_check or os.environ.get(SKIP_UPDATE_ENV) == "1")
+        if not self.update_checked:
             threading.Thread(target=self._bg_check_update, daemon=True).start()
 
     def _bg_check_update(self) -> None:
-        info = check_for_update(current_version=__version__, timeout=3.5)
+        try:
+            info = check_for_update(current_version=__version__, timeout=5.0)
+            with self._lock:
+                self.update_info = info
+        finally:
+            with self._lock:
+                self.update_checked = True
+
+    def force_check_update(self) -> Dict[str, Any]:
+        info = check_for_update(current_version=__version__, timeout=5.0)
         with self._lock:
             self.update_info = info
+            self.update_checked = True
+        return self.update_status_payload()
 
     def update_status_payload(self) -> Dict[str, Any]:
         import sys
         with self._lock:
             info = self.update_info
+            checked = self.update_checked
         return {
             "available": info is not None,
+            "checking": not checked,
             "frozen": bool(sys.platform == "win32" and getattr(sys, "frozen", False)),
             "current_version": __version__,
             "latest_version": info.latest_version if info else __version__,
@@ -670,6 +684,8 @@ def make_studio_server(session: StudioSession, port: int = 0) -> ThreadingHTTPSe
                         session.project = loaded
                         session.recompile()
                     self._send_json(200, session.state_payload())
+                elif self.path == "/api/check-update":
+                    self._send_json(200, session.force_check_update())
                 elif self.path == "/api/install-update":
                     import sys
                     if not (sys.platform == "win32" and getattr(sys, "frozen", False)):

@@ -2,7 +2,7 @@
   <img src="assets/bigwhite.png" alt="BigWhite Pixel Icon" width="76" align="left" style="margin-right: 14px;" />
 </p>
 
-# BigWhite (`v4.4.0`) — *Silent Line: Armored Core* Editor, Difficulty Engine & Randomizer
+# BigWhite (`v4.4.1`) — *Silent Line: Armored Core* Editor, Difficulty Engine & Randomizer
 
 <br clear="left"/>
 
@@ -20,7 +20,7 @@
 3. **Pick a preset, tweak difficulty or parts, and click `Build ISO`** — load the generated `.iso` into **PCSX2** or PS2 hardware and play!
 
 - **Inline Descriptions, Searchable Guide & Hover Tooltips:** Toggle **Inline Info** right in the top bar to display full descriptions directly underneath every option (no hovering needed), click **`? Option Guide`** for a searchable full reference modal, or hover any control for tooltips + bottom help bar.
-- **Automatic Updates:** `BigWhite.exe` automatically checks GitHub Releases on startup and installs newer versions seamlessly (pass `--no-update-check` to skip).
+- **Automatic Updates:** `BigWhite.exe` automatically checks GitHub Releases on startup and installs newer versions seamlessly (or click the version badge in the top-left to check anytime; pass `--no-update-check` to skip).
 - **PCSX2 Save Safety:** Patched ISOs automatically use disc ID `ACSL_RND.01` and volume label `BIGWHITE_<SEED>`, keeping memory-card saves and PCSX2 game settings separate from vanilla *Silent Line*.
 
 ---
@@ -87,7 +87,7 @@ python tests/test_randomizer.py
 pip install pyinstaller
 pyinstaller --noconfirm --clean --onefile --windowed --icon assets/bigwhite.ico --name BigWhite main.py
 ```
-Pushing any version tag (for example `git tag v4.3.0 && git push origin v4.3.0`) automatically triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and attach `BigWhite.exe` to a new GitHub Release.
+Pushing any version tag (for example `git tag v4.4.1 && git push origin v4.4.1`) automatically triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and attach `BigWhite.exe` to a new GitHub Release.
 
 ---
 

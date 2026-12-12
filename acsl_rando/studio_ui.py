@@ -175,7 +175,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
 <body>
 <header class="topbar">
   <div class="bar-group">
-    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill">v4.4.0</span></div>
+    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill" onclick="checkUpdatesNow()" style="cursor:pointer;">v4.4.1</span></div>
     <select id="engineModeSel" onchange="toggleRandomizeMode()">
       <option value="1">Mode: Randomizer + Editor</option>
       <option value="0">Mode: Pure Editor (Vanilla Base)</option>
@@ -693,15 +693,34 @@ async function refreshState() {
   checkAutoSaveBanner();
   checkWebUpdateBanner();
 }
-async function checkWebUpdateBanner() {
+function _showUpdateBanner(u) {
+  document.getElementById('updateBannerMsg').textContent = `New BigWhite ${u.tag_name} is available (currently v${u.current_version}).`;
+  document.getElementById('updateReleaseLink').href = u.release_url || '#';
+  document.getElementById('btnInstallUpdate').style.display = u.frozen ? 'inline-block' : 'none';
+  document.getElementById('updateBanner').style.display = 'flex';
+}
+async function checkWebUpdateBanner(attempt = 0) {
   try {
     const u = await api('/api/update-status');
-    if (!u || !u.available) return;
-    document.getElementById('updateBannerMsg').textContent = `New BigWhite ${u.tag_name} is available (currently v${u.current_version}).`;
-    document.getElementById('updateReleaseLink').href = u.release_url || '#';
-    document.getElementById('btnInstallUpdate').style.display = u.frozen ? 'inline-block' : 'none';
-    document.getElementById('updateBanner').style.display = 'flex';
+    if (!u) return;
+    if (u.checking && attempt < 15) {
+      setTimeout(() => checkWebUpdateBanner(attempt + 1), 500);
+      return;
+    }
+    if (u.available) _showUpdateBanner(u);
   } catch (e) {}
+}
+async function checkUpdatesNow() {
+  try {
+    toast('Checking GitHub Releases for updates...');
+    const u = await api('/api/check-update', {});
+    if (u && u.available) {
+      _showUpdateBanner(u);
+      toast(`Update available: ${u.tag_name}`);
+    } else {
+      toast(`BigWhite v${(u && u.current_version) || (ST && ST.version) || '4.4.1'} is up to date!`);
+    }
+  } catch (e) { toast(e.message); }
 }
 async function installUpdateNow() {
   try {
@@ -1538,6 +1557,7 @@ async function startBuildIso() {
 const DEFAULT_HELP_TEXT = 'Hover over any option, dropdown, slider, or button to see what it changes in-game.';
 const TIP_MAP = {
   engineModeSel: 'Randomizer + Editor randomizes parts/tiers/opponents then layers your edits on top. Pure Editor keeps vanilla progression and only applies your Difficulty & manual edits.',
+  verPill: 'Click to check GitHub Releases for a newer BigWhite version.',
   legalPill: 'Live starter build legality check (checks Head/Core/Arms/Legs/FCS/Gen/Rad, Weight, EN Surplus >= threshold, and Booster for non-Tank/Hover legs).',
   isoPathInp: 'Path to your unmodified Silent Line: Armored Core (USA / SLUS-20644) ISO. Never modified in-place.',
   btnBrowseIso: 'Pick your clean USA Silent Line ISO from disk (original file is never altered).',

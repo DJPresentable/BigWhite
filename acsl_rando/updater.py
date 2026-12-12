@@ -189,6 +189,7 @@ def build_windows_swap_script(
     launch_line = f'start "" "{cur}" {arg_str}'.rstrip()
     return "\r\n".join([
         "@echo off",
+        "chcp 65001 >nul",
         "setlocal",
         f"set {SKIP_UPDATE_ENV}=1",
         "set /a TRIES=0",
@@ -196,8 +197,8 @@ def build_windows_swap_script(
         f'move /Y "{stg}" "{cur}" >nul 2>&1',
         "if not errorlevel 1 goto relaunch",
         "set /a TRIES+=1",
-        "if %TRIES% GEQ 40 goto cleanup",
-        "ping -n 1 -w 500 127.0.0.1 >nul",
+        "if %TRIES% GEQ 30 goto cleanup",
+        "ping -n 2 127.0.0.1 >nul",
         "goto retry",
         ":relaunch",
         launch_line,
@@ -216,7 +217,7 @@ def launch_windows_swap_and_restart(
     cur = current_exe or sys.executable
     pid = os.getpid()
     cmd_path = os.path.join(tempfile.gettempdir(), f"bigwhite_update_{pid}.cmd")
-    with open(cmd_path, "w", encoding="ascii") as f:
+    with open(cmd_path, "w", encoding="utf-8") as f:
         f.write(build_windows_swap_script(pid, cur, staged_exe, extra_args=extra_args))
 
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
