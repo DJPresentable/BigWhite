@@ -20,7 +20,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
   }
   * { box-sizing:border-box; }
   body {
-    margin:0; background:var(--bg); color:var(--text);
+    margin:0; padding-bottom:44px; background:var(--bg); color:var(--text);
     font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; font-size:13.5px; line-height:1.45;
   }
   .topbar {
@@ -101,10 +101,31 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
   .steps-strip { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin-bottom:12px; }
   .step-box { background:#0c111b; border:1px solid var(--border); border-radius:8px; padding:10px 12px; font-size:12.5px; }
   .step-box.done { border-color:#3fb95066; }
+  .field[data-tip] > label, .checks label[data-tip], .slider-row[data-tip] > label {
+    cursor:help; text-decoration:underline dotted rgba(143,155,179,.45); text-underline-offset:3px;
+  }
+  .field[data-tip]:hover > label, .checks label[data-tip]:hover, .slider-row[data-tip]:hover > label {
+    color:#c9d9f0;
+  }
   .toast {
-    position:fixed; bottom:18px; right:18px; background:#1c273d; color:#fff;
+    position:fixed; bottom:46px; right:18px; background:#1c273d; color:#fff;
     border:1px solid var(--accent); padding:10px 14px; border-radius:9px; display:none; z-index:50; box-shadow:0 8px 24px rgba(0,0,0,.45);
   }
+  .bw-tooltip {
+    position:fixed; left:0; top:0; z-index:200; pointer-events:none; max-width:390px;
+    background:#192338; color:#f0f6fc; border:1px solid var(--accent); border-radius:8px;
+    padding:8px 11px; font-size:12.5px; line-height:1.42; box-shadow:0 10px 28px rgba(0,0,0,.58);
+    opacity:0; transform:translateY(3px); transition:opacity .12s ease, transform .12s ease;
+  }
+  .bw-tooltip.show { opacity:1; transform:translateY(0); }
+  .helpbar {
+    position:fixed; left:0; right:0; bottom:0; z-index:30;
+    background:rgba(11,15,23,.97); backdrop-filter:blur(8px);
+    border-top:1px solid var(--border); padding:7px 18px;
+    font-size:12.5px; color:#a9c7f5; display:flex; align-items:center; gap:9px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .helpbar span:last-child { overflow:hidden; text-overflow:ellipsis; }
 </style>
 </head>
 <body>
@@ -119,10 +140,10 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
   </div>
   <div class="bar-group">
     <input type="text" id="isoPathInp" placeholder="Pick your clean Silent Line (USA).iso" style="width:300px;" />
-    <button onclick="browseFile('iso','isoPathInp')">Browse ISO</button>
-    <button onclick="loadIsoFromInput()">Load ISO</button>
-    <button class="danger" onclick="resetEdits('all')">Reset All Edits</button>
-    <button class="primary" onclick="goTab('build')">Build ISO &rarr;</button>
+    <button id="btnBrowseIso" onclick="browseFile('iso','isoPathInp')">Browse ISO</button>
+    <button id="btnLoadIso" onclick="loadIsoFromInput()">Load ISO</button>
+    <button id="btnResetAll" class="danger" onclick="resetEdits('all')">Reset All Edits</button>
+    <button id="btnGoBuild" class="primary" onclick="goTab('build')">Build ISO &rarr;</button>
   </div>
 </header>
 
@@ -156,14 +177,14 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
       </div>
       <div class="bar-group" style="margin-bottom:8px;">
         <div class="field"><label>Seed</label><input type="text" id="seedInp" style="width:150px;" onchange="pushRandoPatch({seed:this.value})" /></div>
-        <button style="margin-top:16px;" onclick="rollNewSeed()">New Seed</button>
+        <button id="btnNewSeed" style="margin-top:16px;" onclick="rollNewSeed()">New Seed</button>
         <div class="field"><label>Curated Mode Preset</label>
-          <select id="modePresetSel"></select>
+          <select id="modePresetSel" onchange="updateModePresetDesc()"></select>
         </div>
-        <button class="primary" style="margin-top:16px;" onclick="applyModePresetClick()">Apply Mode Preset</button>
+        <button id="btnApplyModePreset" class="primary" style="margin-top:16px;" onclick="applyModePresetClick()">Apply Mode Preset</button>
         <div class="field" style="flex:1;min-width:240px;"><label>Share Code (BIGWHITE-...)</label><input type="text" id="shareCodeInp" style="width:100%;" /></div>
-        <button style="margin-top:16px;" onclick="copyShareCode()">Copy Code</button>
-        <button style="margin-top:16px;" onclick="importShareCode()">Load Code</button>
+        <button id="btnCopyCode" style="margin-top:16px;" onclick="copyShareCode()">Copy Code</button>
+        <button id="btnLoadCode" style="margin-top:16px;" onclick="importShareCode()">Load Code</button>
       </div>
       <div class="sub" id="modePresetDesc"></div>
       <div class="sub" style="margin-top:4px;">One Share Code packs your seed, randomizer options, difficulty sliders, and custom edits &mdash; paste it straight into Discord (zero files needed).</div>
@@ -213,8 +234,8 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
         <h3>Live Compiled Starter &amp; Tools</h3>
         <div class="logbox" id="starterSummaryBox">Waiting for ISO...</div>
         <div class="bar-group" style="margin-top:12px;">
-          <button onclick="runHunter('hardest')">Hunt Hardest (40x)</button>
-          <button onclick="runHunter('easiest')">Hunt Easiest (40x)</button>
+          <button id="btnHuntHard" onclick="runHunter('hardest')">Hunt Hardest (40x)</button>
+          <button id="btnHuntEasy" onclick="runHunter('easiest')">Hunt Easiest (40x)</button>
         </div>
         <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
         <h3>Tournament Seed Pack Generator</h3>
@@ -222,7 +243,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
           <input type="number" id="packCountInp" value="8" min="1" max="50" style="width:70px;" />
           <input type="text" id="packPrefixInp" value="RACE" style="width:90px;" />
           <input type="text" id="packDirInp" placeholder="Pack output folder" style="flex:1;min-width:160px;" />
-          <button onclick="makeTournamentPack()">Make Pack</button>
+          <button id="btnMakePack" onclick="makeTournamentPack()">Make Pack</button>
         </div>
       </div>
     </div>
@@ -233,11 +254,12 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
     <div class="grid2">
       <div class="card">
         <h3>Global Difficulty Scaling <span class="pill" id="diffPresetPill">standard</span></h3>
-        <div class="bar-group" style="margin-bottom:12px;">
-          <select id="diffPresetSel"></select>
-          <button class="primary" onclick="applyDiffPresetClick()">Apply Difficulty Preset</button>
-          <button onclick="applyCustomDifficulty()">Apply Sliders</button>
+        <div class="bar-group" style="margin-bottom:8px;">
+          <select id="diffPresetSel" onchange="updateDiffPresetDesc()"></select>
+          <button id="btnApplyDiffPreset" class="primary" onclick="applyDiffPresetClick()">Apply Difficulty Preset</button>
+          <button id="btnApplyDiffSliders" onclick="applyCustomDifficulty()">Apply Sliders</button>
         </div>
+        <div class="sub" id="diffPresetDesc" style="margin-bottom:10px;"></div>
         <div id="diffSlidersWrap"></div>
         <div class="form-grid" style="margin-top:10px;">
           <div class="field"><label>Enemy AC OP-INTENSIFY</label>
@@ -399,8 +421,8 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
       <h3>Build Patched ISO &amp; Export Trackers</h3>
       <div class="bar-group" style="margin-bottom:10px;">
         <div class="field" style="flex:1;"><label>Output ISO Path</label><input type="text" id="outIsoInp" style="width:100%;" /></div>
-        <button style="margin-top:16px;" onclick="browseFile('out','outIsoInp')">Save As...</button>
-        <button class="primary" style="margin-top:16px;padding:8px 18px;" onclick="startBuildIso()">Generate Patched ISO</button>
+        <button id="btnSaveOut" style="margin-top:16px;" onclick="browseFile('out','outIsoInp')">Save As...</button>
+        <button id="btnBuildIso" class="primary" style="margin-top:16px;padding:8px 18px;" onclick="startBuildIso()">Generate Patched ISO</button>
       </div>
       <div class="checks" style="margin-bottom:12px;">
         <label><input type="checkbox" id="c_html_spoiler" onchange="pushRandoChk(this,'html_spoiler')" /> Interactive HTML Tracker (_spoiler.html)</label>
@@ -415,8 +437,8 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
     <div class="card">
       <h3>Optional: Save or Load a Mod File (.bwmod)</h3>
       <div class="bar-group" style="margin-bottom:8px;">
-        <button onclick="saveProjectDialog()">Save Mod File</button>
-        <button onclick="loadProjectDialog()">Load Mod File</button>
+        <button id="btnSaveMod" onclick="saveProjectDialog()">Save Mod File</button>
+        <button id="btnLoadMod" onclick="loadProjectDialog()">Load Mod File</button>
       </div>
       <div class="sub">Most players just copy-paste a <b>BIGWHITE-... Share Code</b> on Tab 1. Only save a <code>.bwmod</code> file if you're building a massive overhaul mod to archive locally.</div>
     </div>
@@ -424,6 +446,8 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
 </main>
 
 <div class="toast" id="toastBox"></div>
+<div class="bw-tooltip" id="bwTooltip" role="tooltip"></div>
+<footer class="helpbar" id="helpBar"><span class="pill">TIP</span> <span id="helpBarText">Hover over any option, dropdown, slider, or button to see what it changes in-game.</span></footer>
 
 <script>
 const AUTOSAVE_KEY = 'bigwhite_autosave_v4';
@@ -523,7 +547,7 @@ function renderAll() {
   const opts = ST.options;
   const rc = proj.randomizer;
   fillSelect('modePresetSel', opts.mode_presets, rc.mode_preset);
-  document.getElementById('modePresetDesc').textContent = opts.mode_preset_descriptions[rc.mode_preset] || '';
+  updateModePresetDesc();
   document.getElementById('seedInp').value = ST.compiled.seed;
   document.getElementById('shareCodeInp').value = ST.compiled.share_code || ST.compiled.preset_code || '';
   document.getElementById('qsStep1').classList.toggle('done', !!ST.iso_path);
@@ -658,9 +682,30 @@ async function loadProjectDialog() {
 }
 
 // Difficulty tab
+const DIFF_SLIDER_TIPS = {
+  player_ap_mult: 'Scales Armor Points (AP) across all Head, Core, Arm, and Leg parts (0.25x to 3.0x). Lower = deadlier hits.',
+  player_def_mult: 'Scales Shell Defense and Energy Defense across all frame parts (0.25x to 3.0x).',
+  weapon_damage_mult: 'Scales weapon & laser blade damage in BOTH Garage OTH and Live Combat Weapon BNDs (note: opponent ACs share AC weapon tables).',
+  ammo_mult: 'Scales magazine/ammo capacity across firearms, missiles, and inside weapons in BOTH Garage OTH and Live Combat BNDs.',
+  ammo_cost_mult: 'Scales credit cost per round fired (up to 4.0x) across both Garage OTH and Live Combat BNDs.',
+  mission_pay_mult: 'Multiplies base mission payout rewards across all 34 missions in BND 2000.',
+  arena_prize_mult: 'Multiplies Arena prize money across all 41 Arena ladder ranks (BND 7100..7140).',
+  shop_price_mult: 'Multiplies purchase price of all parts in the Shop ( stacks cleanly with Economy presets).',
+};
+function updateModePresetDesc() {
+  if (!ST) return;
+  const mp = document.getElementById('modePresetSel').value;
+  document.getElementById('modePresetDesc').textContent = ST.options.mode_preset_descriptions[mp] || '';
+}
+function updateDiffPresetDesc() {
+  if (!ST) return;
+  const dp = document.getElementById('diffPresetSel').value;
+  document.getElementById('diffPresetDesc').textContent = ST.options.difficulty_preset_descriptions[dp] || '';
+}
 function renderDifficultyTab() {
   const dc = ST.project.difficulty;
   fillSelect('diffPresetSel', ST.options.difficulty_presets, dc.preset);
+  updateDiffPresetDesc();
   fillSelect('d_enemy_ac_opi', ST.options.enemy_opi_modes, dc.enemy_ac_opi);
   fillSelect('d_enemy_ac_ai', ST.options.enemy_ai_modes, dc.enemy_ac_ai);
   document.getElementById('diffPresetPill').textContent = dc.preset;
@@ -675,7 +720,7 @@ function renderDifficultyTab() {
     ['shop_price_mult', 'Shop Part Prices', 0.10, 4.0, 0.05],
   ];
   document.getElementById('diffSlidersWrap').innerHTML = sliders.map(([k,lbl,mn,mx,st]) =>
-    `<div class="slider-row">
+    `<div class="slider-row" data-tip="${esc(DIFF_SLIDER_TIPS[k] || '')}">
       <label>${esc(lbl)}</label>
       <input type="range" id="ds_${k}" min="${mn}" max="${mx}" step="${st}" value="${dc[k]}" oninput="document.getElementById('dv_${k}').value=this.value" />
       <input type="number" id="dv_${k}" min="${mn}" max="${mx}" step="${st}" value="${dc[k]}" onchange="document.getElementById('ds_${k}').value=this.value" />
@@ -902,10 +947,10 @@ function renderOppInspector() {
   const aiOpts = '<option value="">(Keep current AI)</option>' + ST.opponents.filter(x => x.has_ai).map(x => `<option value="${x.bnd_id}">BND ${x.bnd_id}: ${esc(x.label)}</option>`).join('');
   wrap.innerHTML = `<div style="margin-bottom:8px;"><b>BND ${o.bnd_id}</b> &mdash; ${esc(o.label)}</div>
     <div class="checks" style="margin-bottom:10px;">
-      <label><input type="checkbox" id="op_has_opi" ${o.has_opi?'checked':''} /> Enable OP-INTENSIFY (Bit 15)</label>
-      <label><input type="checkbox" id="op_full_enh" ${o.op_mask[0]===65535?'checked':''} /> Full 10 OP-I Enhancements (0xFFFF)</label>
+      <label data-tip="Gives this opponent OP-INTENSIFY functions (mobile back cannons, blade waves, faster radar/boost)."><input type="checkbox" id="op_has_opi" ${o.has_opi?'checked':''} /> Enable OP-INTENSIFY (Bit 15)</label>
+      <label data-tip="Unlocks all 10 OP-INTENSIFY enhancement bits (0xFFFF) on this opponent AC."><input type="checkbox" id="op_full_enh" ${o.op_mask[0]===65535?'checked':''} /> Full 10 OP-I Enhancements (0xFFFF)</label>
     </div>
-    <div class="field" style="margin-bottom:10px;"><label>Copy AI Brain From Opponent</label><select id="op_ai_donor">${aiOpts}</select></div>
+    <div class="field" data-tip="Copy the 5,120-byte combat AI brain (movement, dodging, aggression, weapon usage) from another Arena or Mission opponent." style="margin-bottom:10px;"><label>Copy AI Brain From Opponent</label><select id="op_ai_donor">${aiOpts}</select></div>
     <div class="form-grid">` + slotNames.map((nm, si) => {
       const cands = ST.parts.filter(p => p.cat === slotToCat[si]);
       const cur = o.slots[si];
@@ -1015,6 +1060,169 @@ async function startBuildIso() {
     }, 350);
   } catch (e) { toast(e.message); }
 }
+
+const DEFAULT_HELP_TEXT = 'Hover over any option, dropdown, slider, or button to see what it changes in-game.';
+const TIP_MAP = {
+  engineModeSel: 'Randomizer + Editor randomizes parts/tiers/opponents then layers your edits on top. Pure Editor keeps vanilla progression and only applies your Difficulty & manual edits.',
+  legalPill: 'Live starter build legality check (checks Head/Core/Arms/Legs/FCS/Gen/Rad, Weight, EN Surplus >= threshold, and Booster for non-Tank/Hover legs).',
+  isoPathInp: 'Path to your unmodified Silent Line: Armored Core (USA / SLUS-20644) ISO. Never modified in-place.',
+  btnBrowseIso: 'Pick your clean USA Silent Line ISO from disk (original file is never altered).',
+  btnLoadIso: 'Parse all 428 parts, OTH stat blocks, combat weapon BNDs, 34 missions, 41 Arena ranks, and 84 opponent ACs from the ISO.',
+  btnResetAll: 'Clear all manual part, starter, difficulty, mission, and opponent overrides back to default (also clears browser auto-save).',
+  btnGoBuild: 'Jump straight to Tab 7 (Build & Export) to write your patched ISO and trackers.',
+  seedInp: 'Any text or hex seed. Identical Seed + settings produce the exact same randomized ISO.',
+  btnNewSeed: 'Roll a fresh random 8-character hex seed.',
+  modePresetSel: 'Curated one-click game modes (e.g. Discord Gauntlet, For Answer Turbo, Musical Chairs). Select one to preview, then click Apply Mode Preset.',
+  btnApplyModePreset: 'Apply the selected Mode Preset across Tab 1 options while keeping your current Seed.',
+  shareCodeInp: 'Paste a BIGWHITE-... (or legacy ACSLU3-/ACSLW2-) Share Code here and click Load Code to copy someone else\'s exact setup + custom edits (zero files needed!).',
+  btnCopyCode: 'Encode your entire setup (Seed, Randomizer options, Difficulty sliders, and all custom edits) into one copy-pasteable BIGWHITE-... code.',
+  btnLoadCode: 'Decode the pasted BIGWHITE-... / ACSLU3- / ACSLW2- Share Code and apply it immediately.',
+  r_shop_curve: 'Parts available per shop tier: vanilla, starved (45 in Tier 0), balanced (~100 per tier), or open (210 parts in Tier 0 from Mission 1).',
+  r_shop_tier_pace: 'Missions needed to unlock Shop Tier 1 & Tier 2: vanilla (10 / 23), fast (4 / 10), or instant (1 / 2).',
+  r_economy_mode: 'Controls part prices: vanilla, poverty (starter parts capped <= vanilla starter), chaos_prices (0.25x-2.5x), dollar_store (10% cost), or hyperinflation (1.5x-4x).',
+  r_starter_leg_type: 'Force your Starting AC to use a specific leg class (biped, light, mid, heavy, rj, quad, tank, hover) or any.',
+  r_starter_archetype: 'Starter combat theme: standard, glass_cannon (<=8300 AP), juggernaut (>=9000 AP), blade_dancer, oops_all_rockets, one_gun_wonder, or full_arsenal.',
+  r_manufacturer: 'Bias Starter AC parts toward Crest, Mirage, or Kisaragi when legal parts exist.',
+  r_paint_theme: 'Apply a curated color scheme to your Starter AC (vanilla, random, gundam, nineball, eva01, white_glint, stealth, gold_royal, cyberpunk, military).',
+  r_en_margin: 'Minimum Generator EN Output minus total Starter AC EN Drain (default: 1200) so your AC always has healthy boost/energy regen.',
+  r_starter_stash_count: 'Grant 0-12 extra unequipped parts directly in your Garage at New Game via MIPS hook (removed from Shop/Hidden to preserve 428 uniqueness).',
+  r_frame_chaos: 'Scales weight, AP, defenses, EN drain/output, cooling, booster power, and leg speed (mild: 0.8-1.25x, wild: 0.55-1.75x, absurd: 0.35-2.5x). Preserves EO cores.',
+  r_weapon_chaos: 'Randomizes weapon damage, heat, reload delay, ammo cost, and laser blade EN drain/length (mirrored to both Garage OTH and live combat BNDs).',
+  r_fcs_chaos: 'Randomizes all 12 FCS parts\' Max Lock Count, Lock Speed, Sight Width/Height, and Lock Range (god_fcs gives 12 locks, instant lock, 1500 range).',
+  r_weapon_stat_shuffle: 'Weapon Musical Chairs: swaps entire weapon stat profiles (damage, ammo, reload, velocity, range) between weapons while keeping 3D models intact.',
+  r_ballistics_mode: 'Scales projectile velocity and weapon range (hitscan boosts projectile speed 2.5x and range 1.6x; floating mines stay at 0.0).',
+  r_physics_mode: 'Global combat feel: for_answer_turbo (1.6x speed / 1.5x boost), heavy_armor (2x AP), rocket_tag (0.5x AP / 1.8x dmg), or low_en_drain (0.5x drain).',
+  r_name_tag_mode: 'stat_grades appends ++/+/-/-- power grades to modified part names in-game; mystery masks names as X001-VIPER codenames.',
+  r_ammo_mode: 'Weapon ammo multiplier: vanilla, scarcity (0.5x-0.75x), double (2x), triple (3x), or chaos (0.5x-2.5x).',
+  r_op_slot_mode: 'Core Optional slots & part slot costs: vanilla, cheap (cores get 20 slots, optional parts cost 1), or chaos.',
+  c_respect_shop_quantities: 'Guarantees Tier 0 starts with at least 2-6 parts in each core category (weapons, legs, generators, boosters) even in starved runs.',
+  c_weighted_tiers: 'Biases high-price / late-game parts (like Karasawa, Moonlight, ROZ) toward later Shop Tiers, Unlocks, and Hidden slots.',
+  c_starter_back_second_copy: 'Places a buyable second copy of your Starter AC\'s single-slot back weapon(s) in Tier 0 so you can dual-equip them early.',
+  c_op_intensify_hidden_only: 'Locks OP-INTENSIFY out of Shop Tiers and Starter Stash so you must earn it from a hidden mission pickup or S-rank objective.',
+  c_shuffle_unlock_modes: 'Randomizes whether the 27 Arena/Rank/Corp milestone unlocks are gifted straight to your Garage (REWARD) or added to the Shop.',
+  c_fast_unlocks: 'Cuts Arena milestone wins from 2/6/13/20 to 1/3/6/10 and Corporate thresholds from 13/10/7 to 5/4/3. Unlock mails announce exact randomized parts!',
+  c_start_with_opi: 'Guarantees OP-INTENSIFY is placed directly into your Starting Garage at New Game.',
+  c_require_lockon_weapon: 'Guarantees your Starter AC has at least one lock-on ranged gun/missile (never blade/rocket-only).',
+  c_randomize_starter_extras: 'Equip random Inside and Extension parts on your Starter AC from Mission 1.',
+  c_randomize_arena_acs: 'Shuffles the 41 Arena pilots (keeping AC, pilot name, AC name, and bio matched) and shuffles the 12 EX Arena ACs among EX slots.',
+  c_randomize_arena_paint: 'Applies unique randomized color schemes to all Arena & Mission opponent ACs.',
+  c_randomize_mission_acs: 'Shuffles the 31 vanilla Mission enemy ACs across story/corporate mission encounter slots.',
+  c_shuffle_arena_ranks: 'Scrambles which Arena pilot holds Ranks E-21 through A-1 across BND 7000 & bios (BND 7100..7140) without shuffling EX Arena ACs.',
+  btnHuntHard: 'Sample 40 random seeds with your current settings and automatically select the highest difficulty score.',
+  btnHuntEasy: 'Sample 40 random seeds with your current settings and automatically select the lowest difficulty score.',
+  packCountInp: 'Number of blind race seeds (1-50) to roll into tournament_pack.csv and tournament_pack.html without patching ISOs.',
+  packPrefixInp: 'Short prefix for generated tournament race seeds (e.g. RACE -> RACE-01-XXXX).',
+  packDirInp: 'Output folder for the Tournament Pack CSV and HTML lobby sheet.',
+  btnMakePack: 'Generate a blind multi-seed Tournament Pack (CSV + HTML lobby sheet with Share Codes & Checksums).',
+  diffPresetSel: 'Difficulty preset: story (easier/richer), standard (vanilla), veteran (tougher + enemy OP-I), or nightmare (0.65x AP, 2x ammo cost, Full OP-I + Ace AI on all enemy ACs).',
+  btnApplyDiffPreset: 'Overwrite all difficulty multipliers and Enemy OP-I/AI settings with the selected preset.',
+  btnApplyDiffSliders: 'Apply the custom slider values and Enemy AC OP-I/AI dropdowns below.',
+  d_enemy_ac_opi: 'Globally override OP-INTENSIFY on all 84 Enemy ACs (53 Arena/EX + 31 Mission): vanilla, none, all_opi (unlocked OP-I), or all_full_op (all 10 enhancements).',
+  d_enemy_ac_ai: 'Globally swap the 5,120-byte combat AI brain across all 84 Enemy ACs: vanilla, shuffle_ai, rookie_ai (early Arena), or ace_ai (top-rank Arena aces).',
+  partSearchInp: 'Filter all 428 playable parts by name, part type, or model code.',
+  partCatFilter: 'Filter the parts table to a specific category (Head, Core, Arms, Legs, R-Arm, L-Arm, Back, etc.).',
+  partModOnly: 'Show only parts you have manually edited on Tab 3.',
+  outIsoInp: 'Destination path for the newly patched ISO (plus matching spoiler/tracker files alongside it).',
+  btnSaveOut: 'Choose a custom filename and folder for the generated ISO.',
+  btnBuildIso: 'Copy your clean ISO to Output ISO and apply all randomizer, difficulty, part, mission, Arena, and opponent patches.',
+  c_html_spoiler: 'Writes a dark-mode searchable web tracker (_spoiler.html) with stat diffs, Arena Ladder viewer, and auto-saved checklists.',
+  c_json_spoiler: 'Also writes machine-readable _spoiler.json alongside the text spoiler log.',
+  c_no_spoiler: 'Suppresses all spoiler logs and writes only a checksum manifest (_race.txt) so racers can verify identical seeds fairly.',
+  btnSaveMod: 'Save your current BigWhite setup & manual edits to a local .bwmod file.',
+  btnLoadMod: 'Load a previously saved .bwmod (or legacy .acslproj.json) file from disk.',
+};
+
+function applyStaticTips() {
+  for (const [id, tip] of Object.entries(TIP_MAP)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.setAttribute('data-tip', tip);
+    const wrap = el.closest('.field, label');
+    if (wrap && wrap !== el && !wrap.hasAttribute('data-tip')) {
+      wrap.setAttribute('data-tip', tip);
+    }
+  }
+}
+
+(function initTooltips() {
+  const tipEl = document.getElementById('bwTooltip');
+  const helpEl = document.getElementById('helpBarText');
+  let curTarget = null;
+  let showTimer = null;
+  let lastX = 0;
+  let lastY = 0;
+
+  function placeTip(x, y, target) {
+    if (!x && !y && target) {
+      const r = target.getBoundingClientRect();
+      x = r.left + 14;
+      y = r.bottom + 8;
+    }
+    const pad = 12;
+    const tw = tipEl.offsetWidth || 280;
+    const th = tipEl.offsetHeight || 60;
+    let left = x + 14;
+    let top = y + 18;
+    if (left + tw + pad > window.innerWidth) left = Math.max(pad, x - tw - 12);
+    if (top + th + 48 > window.innerHeight) top = Math.max(pad, y - th - 14);
+    tipEl.style.left = Math.round(left) + 'px';
+    tipEl.style.top = Math.round(top) + 'px';
+  }
+
+  function hideTip(resetBar) {
+    clearTimeout(showTimer);
+    showTimer = null;
+    tipEl.classList.remove('show');
+    if (resetBar) helpEl.textContent = DEFAULT_HELP_TEXT;
+  }
+
+  document.addEventListener('mouseover', e => {
+    const t = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+    if (!t) return;
+    if (t === curTarget) return;
+    curTarget = t;
+    const txt = t.getAttribute('data-tip') || '';
+    if (!txt) return;
+    helpEl.textContent = txt;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    clearTimeout(showTimer);
+    tipEl.classList.remove('show');
+    showTimer = setTimeout(() => {
+      if (!curTarget) return;
+      tipEl.textContent = txt;
+      tipEl.classList.add('show');
+      placeTip(lastX, lastY, curTarget);
+    }, 170);
+  });
+
+  document.addEventListener('mousemove', e => {
+    if (!curTarget) return;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    if (tipEl.classList.contains('show')) placeTip(lastX, lastY, curTarget);
+  });
+
+  document.addEventListener('mouseout', e => {
+    if (!curTarget) return;
+    const rel = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('[data-tip]') : null;
+    if (rel === curTarget) return;
+    if (!rel) {
+      curTarget = null;
+      hideTip(true);
+    }
+  });
+
+  document.addEventListener('focusin', e => {
+    const t = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+    if (!t) return;
+    const txt = t.getAttribute('data-tip') || '';
+    if (txt) helpEl.textContent = txt;
+  });
+  document.addEventListener('mousedown', () => hideTip(false));
+  window.addEventListener('scroll', () => hideTip(false), true);
+  applyStaticTips();
+})();
 
 refreshState().catch(e => toast('Init error: ' + e.message));
 </script>

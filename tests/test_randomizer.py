@@ -996,6 +996,7 @@ def test_studio_http_api(db):
         base = f"http://127.0.0.1:{port}"
         html_page = urllib.request.urlopen(f"{base}/").read().decode("utf-8")
         assert "BIGWHITE" in html_page and "data:image/png;base64," in html_page
+        assert "bwTooltip" in html_page and "helpBar" in html_page and "TIP_MAP" in html_page
 
         state = json.loads(urllib.request.urlopen(f"{base}/api/state").read().decode("utf-8"))
         assert len(state["parts"]) == 428 and len(state["missions"]) == 34 and len(state["arena_ladder"]) == 41
