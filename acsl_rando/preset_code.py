@@ -52,8 +52,9 @@ def decode_preset_code(code: str) -> "RandomizerConfig":
 
 
 def encode_project_code(project: "ModProject") -> str:
-    """Serialize an entire ModProject (Randomizer + Difficulty + Editor tweaks) into BIGWHITE-..."""
+    """Serialize an entire ModProject (Randomizer + Difficulty + Experimental + Editor tweaks) into BIGWHITE-..."""
     from .difficulty import DifficultyConfig
+    from .experimental import ExperimentalConfig
     from .logic import RandomizerConfig
 
     def_r = asdict(RandomizerConfig())
@@ -71,6 +72,12 @@ def encode_project_code(project: "ModProject") -> str:
     d_diff = {k: v for k, v in cur_d.items() if v != def_d.get(k)}
     if d_diff:
         compact["d"] = d_diff
+
+    def_e = asdict(ExperimentalConfig())
+    cur_e = asdict(project.experimental)
+    e_diff = {k: v for k, v in cur_e.items() if v != def_e.get(k)}
+    if project.experimental.enabled and e_diff:
+        compact["ex"] = e_diff
 
     if project.part_edits:
         compact["pe"] = project.part_edits
@@ -102,6 +109,7 @@ def encode_project_code(project: "ModProject") -> str:
 def decode_project_code(code: str) -> "ModProject":
     """Deserialize BIGWHITE-... (or legacy ACSLU3-/ACSLW2-...) into a ModProject."""
     from .difficulty import DifficultyConfig, validate_difficulty_config
+    from .experimental import ExperimentalConfig, validate_experimental_config
     from .logic import RandomizerConfig
     from .project import ModProject
 
@@ -124,10 +132,17 @@ def decode_project_code(code: str) -> "ModProject":
             DifficultyConfig(**{k: v for k, v in d_raw.items() if k in valid_d})
         )
 
+        e_raw = data.get("ex") or {}
+        valid_e = set(ExperimentalConfig.__dataclass_fields__.keys())
+        ecfg = validate_experimental_config(
+            ExperimentalConfig(**{k: v for k, v in e_raw.items() if k in valid_e})
+        )
+
         return ModProject(
             randomize_enabled=bool(data.get("m", True)),
             randomizer=rcfg,
             difficulty=dcfg,
+            experimental=ecfg,
             part_edits=dict(data.get("pe") or {}),
             starter_ac_slots=list(data["sa"]) if data.get("sa") else None,
             starter_paint_hex=data.get("sp"),

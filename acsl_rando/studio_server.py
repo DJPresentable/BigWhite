@@ -21,6 +21,12 @@ from .difficulty import (
     ENEMY_OPI_MODES,
     apply_difficulty_preset,
 )
+from .experimental import (
+    WEAPON_BREAK_MODES,
+    ExperimentalConfig,
+    has_active_experimental_features,
+    validate_experimental_config,
+)
 from .hints import get_hidden_part_hint, get_unlock_3030_hint
 from .html_spoiler import write_html_spoiler
 from .iso_bnd import copy_and_patch_iso
@@ -152,6 +158,7 @@ class StudioSession:
                 "difficulty_preset_descriptions": dict(DIFFICULTY_PRESET_DESCRIPTIONS),
                 "enemy_opi_modes": list(ENEMY_OPI_MODES),
                 "enemy_ai_modes": list(ENEMY_AI_MODES),
+                "weapon_break_modes": list(WEAPON_BREAK_MODES),
                 "shop_curves": list(SHOP_CURVES),
                 "shop_tier_paces": list(SHOP_TIER_PACES),
                 "economy_modes": list(ECONOMY_MODES),
@@ -183,6 +190,7 @@ class StudioSession:
                         "difficulty_label": "",
                         "summary_text": "Pick your clean Silent Line - Armored Core (USA).iso above to begin.",
                         "starter_is_legal": True,
+                        "experimental_active": has_active_experimental_features(self.project.experimental),
                         "warnings": [],
                         "starter": {"slots": [0]*14, "total_ap": 0, "leg_load": 0, "max_leg_weight": 0, "core_load": 0, "max_core_weight": 0, "total_en_drain": 0, "en_output": 0, "en_surplus": 0},
                         "starter_paint_hex": "00" * 80,
@@ -359,6 +367,7 @@ class StudioSession:
                     "difficulty_label": res.difficulty.tier_label if res.difficulty else "",
                     "summary_text": _format_cli_summary(res),
                     "starter_is_legal": cp.starter_is_legal,
+                    "experimental_active": has_active_experimental_features(self.project.experimental),
                     "warnings": cp.warnings,
                     "starter": {
                         "slots": ac.slots,
@@ -406,6 +415,13 @@ class StudioSession:
                 self.project.difficulty = validate_difficulty_config(
                     replace(cur_d, **{k: v for k, v in d_upd.items() if k in valid})
                 )
+            if "experimental" in patch:
+                e_upd = dict(patch["experimental"])
+                cur_e = self.project.experimental
+                valid = set(ExperimentalConfig.__dataclass_fields__.keys())
+                self.project.experimental = validate_experimental_config(
+                    replace(cur_e, **{k: v for k, v in e_upd.items() if k in valid})
+                )
             if "part_edits" in patch:
                 for pk, ed in patch["part_edits"].items():
                     self.project.part_edits.setdefault(pk, {}).update(ed)
@@ -447,6 +463,8 @@ class StudioSession:
                 self.project.arena_pilot_overrides = {}
             if scope in ("all", "opponents"):
                 self.project.opponent_ac_overrides = {}
+            if scope in ("all", "experimental"):
+                self.project.experimental = ExperimentalConfig()
             if scope == "all":
                 self.project.shop_tier_overrides = None
                 self.project.unlock_3030_overrides = {}
@@ -497,6 +515,7 @@ def build_compiled_iso(
         arena_pilot_name_overrides=cp.arena_pilot_name_overrides,
         opponent_op_mask_overrides=cp.opponent_op_mask_overrides,
         opponent_ai_overrides=cp.opponent_ai_overrides,
+        extra_elf_patches=cp.experimental_elf_patches,
     )
 
     copy_and_patch_iso(

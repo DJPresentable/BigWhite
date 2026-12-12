@@ -45,6 +45,14 @@ import threading
 import urllib.request
 
 from acsl_rando.difficulty import apply_difficulty_preset
+from acsl_rando.experimental import (
+    VA_BOOST_SUB,
+    VA_OW_MOVESPD_MIN,
+    VA_P1_DAMAGERATE,
+    VA_WEPDST_CONS,
+    ExperimentalConfig,
+    build_experimental_elf_patches,
+)
 from acsl_rando.html_spoiler import format_html_spoiler
 from acsl_rando.pack import generate_tournament_pack
 from acsl_rando.project import ModProject, compile_project
@@ -1073,6 +1081,68 @@ def test_auto_updater_version_download_and_swap():
     print("[PASS] Auto-updater version comparison, mock GitHub download + MZ validation, and swap script verified")
 
 
+def test_experimental_lab_elf_floats_and_e2e(db):
+    clean_stat = os.stat(ISO_PATH)
+    kar = next(p for p in db.parts_by_key.values() if p.name == "MWG-KARASAWA")
+    roz = next(p for p in db.parts_by_key.values() if p.name == "CGP-ROZ")
+
+    # Safety lock: enabled=False MUST emit 0 ELF patches even if sliders are modified!
+    locked = ExperimentalConfig(enabled=False, p1_damage_taken_mult=3.0, weapon_break_mode="disabled")
+    assert build_experimental_elf_patches(ISO_PATH, locked) == {}
+
+    armed = ExperimentalConfig(
+        enabled=True,
+        p1_damage_taken_mult=2.0,
+        weapon_break_mode="disabled",
+        turn_speed_mult=1.5,
+        boost_drain_mult=0.0,
+        no_overweight_penalty=True,
+        sandbox_unlimited_build=True,
+        rapid_fire_weapons=True,
+        cross_pool_ac_shuffle=True,
+        allow_illegal_starter=True,
+    )
+    proj = ModProject(
+        randomize_enabled=False,
+        randomizer=RandomizerConfig(seed="EXP_E2E"),
+        experimental=armed,
+    )
+    code = encode_project_code(proj)
+    decoded = decode_project_code(code)
+    assert decoded.experimental == armed
+
+    cp = compile_project(db, decoded)
+    assert cp.starter_is_legal is True
+    assert len(cp.experimental_elf_patches) >= 5
+    assert cp.result.effective_parts[kar.key].weight == 1
+    assert cp.result.effective_parts[roz.key].en_output == 32000
+    assert cp.result.effective_parts[kar.key].weapon_reload == max(1, kar.weapon_reload // 4)
+    assert len(cp.result.arena_ac_overrides) == 53 and len(cp.result.mission_ac_overrides) == 31
+
+    with tempfile.TemporaryDirectory() as td:
+        out_iso = os.path.join(td, "exp_e2e.iso")
+        final_iso, _sp = build_compiled_iso(ISO_PATH, out_iso, db, cp)
+        with SilentLineIso(final_iso) as piso:
+            eb = piso.elf_entry.iso_offset
+            def read_elf_f(va: int) -> float:
+                piso._fp.seek(eb + (va - ELF_VA_TO_FOFF_DELTA))
+                return struct.unpack("<f", piso._fp.read(4))[0]
+
+            assert abs(read_elf_f(VA_P1_DAMAGERATE) - 4.0) < 1e-4
+            assert abs(read_elf_f(VA_WEPDST_CONS) - 999999.0) < 1e-1
+            assert abs(read_elf_f(VA_BOOST_SUB) - 0.0) < 1e-6
+            assert abs(read_elf_f(VA_OW_MOVESPD_MIN) - 1.0) < 1e-4
+
+            # Verify rapid-fire reload cut in Live Combat Weapon BND
+            cb = piso.read_bnd(kar.combat_bnd_id)
+            got_reload = cb[kar.combat_wb_off + 0x10]
+            assert got_reload == max(1, kar.weapon_reload // 4)
+
+    after_clean = os.stat(ISO_PATH)
+    assert after_clean.st_size == clean_stat.st_size and after_clean.st_mtime_ns == clean_stat.st_mtime_ns
+    print("[PASS] Experimental Lab safety lock, SLUS_206.44 ELF float patching, Combat BND rapid-fire, and Share Code verified")
+
+
 def test_studio_http_api(db):
     session = StudioSession(initial_iso=ISO_PATH, skip_update_check=True)
     srv = make_studio_server(session, port=0)
@@ -1084,6 +1154,7 @@ def test_studio_http_api(db):
         html_page = urllib.request.urlopen(f"{base}/").read().decode("utf-8")
         assert "BIGWHITE" in html_page and "data:image/png;base64," in html_page
         assert "bwTooltip" in html_page and "helpBar" in html_page and "TIP_MAP" in html_page
+        assert "tab-exp" in html_page and "Experimental Lab" in html_page
 
         upd = json.loads(urllib.request.urlopen(f"{base}/api/update-status").read().decode("utf-8"))
         assert upd["current_version"] == __version__ and upd["available"] is False
@@ -1091,6 +1162,7 @@ def test_studio_http_api(db):
         state = json.loads(urllib.request.urlopen(f"{base}/api/state").read().decode("utf-8"))
         assert len(state["parts"]) == 428 and len(state["missions"]) == 34 and len(state["arena_ladder"]) == 41
         assert state["compiled"]["share_code"].startswith("BIGWHITE-")
+        assert state["compiled"]["experimental_active"] is False
 
         def post_json(path: str, payload: dict) -> dict:
             req = urllib.request.Request(
@@ -1104,6 +1176,11 @@ def test_studio_http_api(db):
         st2 = post_json("/api/apply-preset", {"mode_preset": "for_answer_turbo", "difficulty_preset": "veteran"})
         assert st2["project"]["randomizer"]["mode_preset"] == "for_answer_turbo"
         assert st2["project"]["difficulty"]["preset"] == "veteran"
+
+        st_exp = post_json("/api/project", {"patch": {"experimental": {"enabled": True, "p1_damage_taken_mult": 2.0}}})
+        assert st_exp["compiled"]["experimental_active"] is True
+        st_exp_rst = post_json("/api/reset-edits", {"scope": "experimental"})
+        assert st_exp_rst["compiled"]["experimental_active"] is False
 
         st3 = post_json("/api/project", {"patch": {"mission_pay_overrides": {"1": 88000}}})
         assert st3["missions"][0]["eff_pay"] == 88000
@@ -1147,5 +1224,6 @@ if __name__ == "__main__":
     test_studio_difficulty_project_and_iso_e2e(database)
     test_bigwhite_share_code_roundtrip(database)
     test_auto_updater_version_download_and_swap()
+    test_experimental_lab_elf_floats_and_e2e(database)
     test_studio_http_api(database)
     print("\nALL BIGWHITE TESTS PASSED!")

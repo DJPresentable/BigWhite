@@ -126,12 +126,29 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   }
   .helpbar span:last-child { overflow:hidden; text-overflow:ellipsis; }
+  .tab-btn.tab-exp { color:#ffb86c; border-color:rgba(248,81,73,.35); }
+  .tab-btn.tab-exp.armed { background:#4c151b; border-color:#f85149; color:#ffd4d1; }
+  .danger-banner {
+    background:linear-gradient(135deg,#3b1116,#261218); border:2px solid #f85149; border-radius:11px; padding:16px;
+  }
+  .danger-banner h3 { margin:0 0 8px 0; color:#ff8b85; font-size:16px; }
+  .danger-banner ul { margin:6px 0 12px 18px; padding:0; color:#f6d0cd; font-size:13px; }
+  .danger-banner li { margin-bottom:4px; }
+  .exp-unlock-box {
+    display:inline-flex; align-items:center; gap:8px; background:#14090c; border:1px solid #f85149;
+    padding:8px 12px; border-radius:8px; cursor:pointer; color:#fff;
+  }
+  .exp-locked { opacity:.42; pointer-events:none; filter:grayscale(.35); transition:opacity .15s; }
+  .exp-warn-tag {
+    font-size:10.5px; font-weight:700; padding:1px 6px; border-radius:5px;
+    background:#7f1d1d66; color:#fca5a5; border:1px solid #f8514966; margin-left:4px;
+  }
 </style>
 </head>
 <body>
 <header class="topbar">
   <div class="bar-group">
-    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill">v4.1.0</span></div>
+    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill">v4.2.0</span></div>
     <select id="engineModeSel" onchange="toggleRandomizeMode()">
       <option value="1">Mode: Randomizer + Editor</option>
       <option value="0">Mode: Pure Editor (Vanilla Base)</option>
@@ -155,6 +172,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
   <button class="tab-btn" data-tab="arena" onclick="goTab('arena')">5. Arena &amp; Opponents</button>
   <button class="tab-btn" data-tab="prog" onclick="goTab('prog')">6. Missions &amp; Progression</button>
   <button class="tab-btn" data-tab="build" onclick="goTab('build')">7. Build &amp; Export</button>
+  <button class="tab-btn tab-exp" id="tabBtnExp" data-tab="exp" onclick="goTab('exp')">&#9888; 8. Experimental Lab</button>
 </nav>
 
 <main class="main">
@@ -425,6 +443,9 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
 
   <!-- TAB 7: BUILD & EXPORT -->
   <section class="tab-pane" id="tab-build">
+    <div class="danger-banner" id="buildExpWarnBanner" style="display:none;padding:10px 14px;">
+      <span><b>&#9888; EXPERIMENTAL LAB ARMED:</b> This build modifies live <code>SLUS_206.44</code> engine floats / sandbox cheats. Use a separate PCSX2 memory card slot and test carefully!</span>
+    </div>
     <div class="card">
       <h3>Build Patched ISO &amp; Export Trackers</h3>
       <div class="bar-group" style="margin-bottom:10px;">
@@ -449,6 +470,57 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
         <button id="btnLoadMod" onclick="loadProjectDialog()">Load Mod File</button>
       </div>
       <div class="sub">Most players just copy-paste a <b>BIGWHITE-... Share Code</b> on Tab 1. Only save a <code>.bwmod</code> file if you're building a massive overhaul mod to archive locally.</div>
+    </div>
+  </section>
+
+  <!-- TAB 8: EXPERIMENTAL LAB -->
+  <section class="tab-pane" id="tab-exp">
+    <div class="danger-banner">
+      <h3>&#9888; WARNING: EXPERIMENTAL ENGINE &amp; SANDBOX FEATURES &mdash; USE AT YOUR OWN RISK</h3>
+      <ul>
+        <li><b>Direct Engine Modification:</b> Patches live <code>SLUS_206.44</code> combat, physics, heat, and weapon-destruction floats directly in memory/binary and unlocks limit-breaking sandbox cheats.</li>
+        <li><b>Stability &amp; Softlock Risks:</b> Extreme speed/knockback multipliers, disabled weapon breaking, or illegal zero-weight builds can cause physics wall-clipping, broken mission scripts, or PCSX2 crashes.</li>
+        <li><b>Save Separation:</b> Always use a dedicated PCSX2 save slot / savestate when testing Experimental builds. Your clean base ISO is still never modified.</li>
+        <li><b>Non-AC Stage Swaps (Big Whites / MTs in <code>BND 4001..4040</code>):</b> Cross-stage model swaps are intentionally excluded due to PS2 RAM crashes &mdash; however <b>Player Damage Taken</b> below directly scales hits from <b>Big Whites, MTs, bosses, and ACs</b>!</li>
+      </ul>
+      <div class="bar-group">
+        <label class="exp-unlock-box" id="expUnlockLbl">
+          <input type="checkbox" id="exp_enabled" onchange="pushExpUpdate()" />
+          <b>I UNDERSTAND THE RISKS &mdash; Unlock &amp; Enable Experimental Features for this ISO</b>
+        </label>
+        <button id="btnResetExp" class="danger" onclick="resetEdits('experimental')">Reset All Experimental Options</button>
+      </div>
+    </div>
+
+    <div class="grid2" id="expControlsGrid">
+      <div class="card">
+        <h3>Live <code>SLUS_206.44</code> Engine Physics &amp; Combat Floats <span class="pill pill-bad">RAW ELF</span></h3>
+        <div id="expSlidersWrap"></div>
+        <div class="form-grid" style="margin-top:10px;">
+          <div class="field"><label>Weapon Breaking (wepdst_cons)</label>
+            <select id="exp_weapon_break_mode" onchange="pushExpUpdate()"></select>
+          </div>
+        </div>
+        <div class="checks" style="margin-top:10px;">
+          <label><input type="checkbox" id="exp_no_overweight_penalty" onchange="pushExpUpdate()" /> No Overweight Movement/Boost Penalty <span class="exp-warn-tag">ELF FLOAT</span></label>
+        </div>
+        <div class="bar-group" style="margin-top:12px;">
+          <button id="btnApplyExp" class="danger" onclick="pushExpUpdate()">Apply Experimental Engine Settings</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Limit-Breaker Sandbox &amp; Chaos Overrides <span class="pill pill-warn">UNSAFE</span></h3>
+        <div class="checks" style="flex-direction:column;gap:12px;">
+          <label><input type="checkbox" id="exp_sandbox_unlimited_build" onchange="pushExpUpdate()" /> Zero-Weight / 32,000 EN Sandbox <span class="exp-warn-tag">CHEAT</span></label>
+          <label><input type="checkbox" id="exp_rapid_fire_weapons" onchange="pushExpUpdate()" /> 4x Rapid-Fire Reload Cut (OTH + Live Combat BNDs) <span class="exp-warn-tag">OP / CHAOS</span></label>
+          <label><input type="checkbox" id="exp_cross_pool_ac_shuffle" onchange="pushExpUpdate()" /> Cross-Pool 84-AC Chaos (Mix Arena Aces &harr; Mission ACs) <span class="exp-warn-tag">SOFTLOCK RISK</span></label>
+          <label><input type="checkbox" id="exp_allow_illegal_starter" onchange="pushExpUpdate()" /> Bypass Starter AC Legality Guard <span class="exp-warn-tag">UNCHECKED BUILD</span></label>
+        </div>
+        <p class="sub" style="margin-top:14px;">
+          Every slider &amp; switch here stays <b>completely inactive (1.0x / OFF)</b> unless the master unlock checkbox above is checked.
+        </p>
+      </div>
     </div>
   </section>
 </main>
@@ -611,6 +683,7 @@ function renderAll() {
   }
 
   renderDifficultyTab();
+  renderExperimentalTab();
   renderPartsTable();
   renderPartInspector();
   renderStarterTab();
@@ -765,6 +838,67 @@ async function applyCustomDifficulty() {
   keys.forEach(k => diff[k] = parseFloat(document.getElementById('dv_' + k).value || '1.0'));
   await pushProjectPatch({difficulty: diff});
   toast('Updated difficulty scaling');
+}
+
+// Experimental Lab tab
+const EXP_SLIDER_TIPS = {
+  p1_damage_taken_mult: 'Scales global p1_damagerate ELF float (vanilla 2.0): multiplies damage Player 1 takes from ALL sources including Big Whites, MTs, bosses, and ACs!',
+  vs_damage_mult: 'Scales global vs_damagerate ELF float (vanilla 3.6): alters enemy/VS incoming weapon damage rate.',
+  heat_buildup_mult: 'Scales p1_heatrate & vs_heatrate ELF floats: 0.0x disables combat heat buildup; higher values cause instant overheating!',
+  turn_speed_mult: 'Scales prog_turn_stdspd ELF float: speeds up or slows down AC turning rotation speed globally.',
+  boost_speed_mult: 'Scales dash_maxspd, flymv_maxspd, and flyup_maxspd ELF floats (WARNING: >2.0x may clip into walls!).',
+  en_regen_mult: 'Scales prog_boostadd_rate ELF float: speeds up or slows down capacitor EN recharge rate globally.',
+  boost_drain_mult: 'Scales prog_boostsub_rate ELF float: 0.0x grants INFINITE boost energy; higher values drain EN much faster.',
+  knockback_mult: 'Scales dmgreact2frame & reactspdstep ELF floats: 0.0x disables hitstun knockback; higher values launch ACs across arenas.',
+};
+function renderExperimentalTab() {
+  const ec = ST.project.experimental || {};
+  const armed = !!ST.compiled.experimental_active;
+  document.getElementById('tabBtnExp').classList.toggle('armed', armed);
+  document.getElementById('buildExpWarnBanner').style.display = armed ? 'block' : 'none';
+  document.getElementById('exp_enabled').checked = !!ec.enabled;
+  document.getElementById('expControlsGrid').classList.toggle('exp-locked', !ec.enabled);
+  fillSelect('exp_weapon_break_mode', ST.options.weapon_break_modes || ['vanilla','disabled','fragile_2x','glass_5x'], ec.weapon_break_mode || 'vanilla');
+  ['no_overweight_penalty','sandbox_unlimited_build','rapid_fire_weapons','cross_pool_ac_shuffle','allow_illegal_starter'].forEach(k => {
+    const el = document.getElementById('exp_' + k);
+    if (el) el.checked = !!ec[k];
+  });
+  const sliders = [
+    ['p1_damage_taken_mult', 'Player Damage Taken (Big Whites+All)', 0.10, 5.0, 0.05],
+    ['vs_damage_mult', 'VS / Opponent Damage Rate', 0.10, 5.0, 0.05],
+    ['heat_buildup_mult', 'Combat Heat Buildup', 0.0, 4.0, 0.05],
+    ['turn_speed_mult', 'Global Turn Speed', 0.50, 3.0, 0.05],
+    ['boost_speed_mult', 'Global Boost / Flight Speed', 0.50, 3.0, 0.05],
+    ['en_regen_mult', 'Capacitor EN Recharge', 0.25, 5.0, 0.05],
+    ['boost_drain_mult', 'Booster EN Drain (0=Inf)', 0.0, 3.0, 0.05],
+    ['knockback_mult', 'Hitstun / Knockback Force', 0.0, 3.0, 0.05],
+  ];
+  document.getElementById('expSlidersWrap').innerHTML = sliders.map(([k,lbl,mn,mx,st]) => {
+    const val = ec[k] !== undefined ? ec[k] : 1.0;
+    return `<div class="slider-row" data-tip="${esc(EXP_SLIDER_TIPS[k] || '')}">
+      <label>${esc(lbl)}</label>
+      <input type="range" id="es_${k}" min="${mn}" max="${mx}" step="${st}" value="${val}" oninput="document.getElementById('ev_${k}').value=this.value" />
+      <input type="number" id="ev_${k}" min="${mn}" max="${mx}" step="${st}" value="${val}" onchange="document.getElementById('es_${k}').value=this.value" />
+    </div>`;
+  }).join('');
+}
+async function pushExpUpdate() {
+  const keys = ['p1_damage_taken_mult','vs_damage_mult','heat_buildup_mult','turn_speed_mult','boost_speed_mult','en_regen_mult','boost_drain_mult','knockback_mult'];
+  const exp = {
+    enabled: !!document.getElementById('exp_enabled').checked,
+    weapon_break_mode: document.getElementById('exp_weapon_break_mode').value,
+    no_overweight_penalty: !!document.getElementById('exp_no_overweight_penalty').checked,
+    sandbox_unlimited_build: !!document.getElementById('exp_sandbox_unlimited_build').checked,
+    rapid_fire_weapons: !!document.getElementById('exp_rapid_fire_weapons').checked,
+    cross_pool_ac_shuffle: !!document.getElementById('exp_cross_pool_ac_shuffle').checked,
+    allow_illegal_starter: !!document.getElementById('exp_allow_illegal_starter').checked,
+  };
+  keys.forEach(k => {
+    const el = document.getElementById('ev_' + k);
+    if (el) exp[k] = parseFloat(el.value || '1.0');
+  });
+  await pushProjectPatch({experimental: exp});
+  toast(exp.enabled ? 'Updated Experimental Lab settings' : 'Experimental Lab locked (0 patches emitted)');
 }
 
 // Parts tab
@@ -1156,6 +1290,16 @@ const TIP_MAP = {
   c_no_spoiler: 'Suppresses all spoiler logs and writes only a checksum manifest (_race.txt) so racers can verify identical seeds fairly.',
   btnSaveMod: 'Save your current BigWhite setup & manual edits to a local .bwmod file.',
   btnLoadMod: 'Load a previously saved .bwmod (or legacy .acslproj.json) file from disk.',
+  tabBtnExp: 'WARNING: Separate Experimental Lab for direct SLUS_206.44 ELF float mods & limit-breaking sandbox cheats. Use at your own risk!',
+  expUnlockLbl: 'Master safety lock: nothing on this tab touches your ISO until you check this box.',
+  btnResetExp: 'Immediately turn OFF and reset every Experimental Lab slider and switch back to vanilla 1.0x.',
+  exp_weapon_break_mode: 'Patches SLUS_206.44 wepdst_cons threshold (vanilla 250.0): disabled prevents arms/weapons from ever breaking; glass_5x breaks at 50 damage.',
+  exp_no_overweight_penalty: 'Sets ow_movespeed_rate_min & ow_oboomove_rate_min ELF floats to 1.0 so overweight ACs suffer zero movement/boost penalty.',
+  btnApplyExp: 'Write and verify the active Experimental Lab ELF floats and sandbox overrides.',
+  exp_sandbox_unlimited_build: 'CHEAT: Sets all part weights to 1 and all Generator EN outputs to 32,000 so you can equip ANY broken heavy combination!',
+  exp_rapid_fire_weapons: 'CHAOS: Cuts reload frames to 1/4 across BOTH Garage OTH and Live Combat Weapon BNDs (affects enemy ACs too!).',
+  exp_cross_pool_ac_shuffle: 'WARNING: Shuffles ALL 84 Arena/EX + Mission AC builds in one combined pool — Arena bosses can appear in early missions and vice versa (softlock risk!).',
+  exp_allow_illegal_starter: 'Bypasses overweight / EN-deficit legality checks when exporting custom starters. Combined with No Overweight or Sandbox cheats.',
 };
 
 function applyStaticTips() {

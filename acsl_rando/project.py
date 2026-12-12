@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, replace
+import hashlib
 import json
+import random
 import struct
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -13,6 +15,13 @@ from .difficulty import (
     apply_difficulty_to_parts,
     compute_enemy_ai_and_opi_overrides,
     validate_difficulty_config,
+)
+from .experimental import (
+    ExperimentalConfig,
+    apply_experimental_to_parts,
+    build_experimental_elf_patches,
+    has_active_experimental_features,
+    validate_experimental_config,
 )
 from .logic import (
     RandomizerConfig,
@@ -65,10 +74,11 @@ def _parse_key(text: str) -> Tuple[int, int]:
 class ModProject:
     """Serializable Editor + Randomizer project (.bwmod)."""
 
-    version: str = "4.1.0"
+    version: str = "4.2.0"
     randomize_enabled: bool = True
     randomizer: RandomizerConfig = field(default_factory=RandomizerConfig)
     difficulty: DifficultyConfig = field(default_factory=DifficultyConfig)
+    experimental: ExperimentalConfig = field(default_factory=ExperimentalConfig)
     part_edits: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     starter_ac_slots: Optional[List[int]] = None
     starter_paint_hex: Optional[str] = None
@@ -86,6 +96,7 @@ class ModProject:
             "randomize_enabled": self.randomize_enabled,
             "randomizer": asdict(self.randomizer),
             "difficulty": asdict(self.difficulty),
+            "experimental": asdict(self.experimental),
             "part_edits": self.part_edits,
             "starter_ac_slots": self.starter_ac_slots,
             "starter_paint_hex": self.starter_paint_hex,
@@ -110,11 +121,18 @@ class ModProject:
             DifficultyConfig(**{k: v for k, v in d_raw.items() if k in valid_d})
         )
 
+        e_raw = data.get("experimental") or {}
+        valid_e = set(ExperimentalConfig.__dataclass_fields__.keys())
+        ecfg = validate_experimental_config(
+            ExperimentalConfig(**{k: v for k, v in e_raw.items() if k in valid_e})
+        )
+
         return cls(
-            version=str(data.get("version", "4.1.0")),
+            version=str(data.get("version", "4.2.0")),
             randomize_enabled=bool(data.get("randomize_enabled", True)),
             randomizer=rcfg,
             difficulty=dcfg,
+            experimental=ecfg,
             part_edits=dict(data.get("part_edits") or {}),
             starter_ac_slots=list(data["starter_ac_slots"]) if data.get("starter_ac_slots") else None,
             starter_paint_hex=data.get("starter_paint_hex"),
@@ -147,6 +165,7 @@ class CompiledProject:
     arena_pilot_name_overrides: Dict[int, str] = field(default_factory=dict)
     opponent_op_mask_overrides: Dict[int, Tuple[int, int]] = field(default_factory=dict)
     opponent_ai_overrides: Dict[int, bytes] = field(default_factory=dict)
+    experimental_elf_patches: Dict[int, bytes] = field(default_factory=dict)
     starter_is_legal: bool = True
     warnings: List[str] = field(default_factory=list)
 
@@ -198,9 +217,10 @@ def _vanilla_baseline_result(db: GamePartsDatabase, rcfg: RandomizerConfig) -> R
 
 
 def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProject:
-    """Compile a ModProject (randomizer + difficulty + manual editor overrides) into Verified ISO patches."""
+    """Compile a ModProject (randomizer + difficulty + experimental + manual overrides) into Verified ISO patches."""
     warnings: List[str] = []
     diff = validate_difficulty_config(project.difficulty)
+    exp = validate_experimental_config(project.experimental)
 
     if project.randomize_enabled:
         base_res = randomize_game(db, project.randomizer)
@@ -209,6 +229,7 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
 
     cur_parts: Dict[Tuple[int, int], Part] = dict(base_res.effective_parts)
     cur_parts = apply_difficulty_to_parts(db, cur_parts, diff)
+    cur_parts = apply_experimental_to_parts(cur_parts, exp)
 
     price_overrides: Dict[Tuple[int, int], int] = dict(base_res.price_overrides)
     if abs(diff.shop_price_mult - 1.0) >= 1e-4:
@@ -339,13 +360,26 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
         if pov.get("ac_name") or pov.get("bio") is not None:
             arena_bio_overrides[orig_idx] = (new_ac_nm, new_bio_txt)
 
-    # Opponent AC overrides (Difficulty OP-I / AI + manual editor overrides)
+    # Opponent AC overrides (Difficulty OP-I / AI + optional Cross-Pool Chaos + manual editor overrides)
     seed_str = base_res.seed
     op_mask_ov, ai_ov = compute_enemy_ai_and_opi_overrides(db, diff, seed_str)
     arena_ac_ov = dict(base_res.arena_ac_overrides)
     mission_ac_ov = dict(base_res.mission_ac_overrides)
     arena_set = set(db.arena_ac_bnds)
     mission_set = set(db.mission_ac_bnds)
+
+    if exp.enabled and exp.cross_pool_ac_shuffle:
+        all_bids = sorted(arena_set | mission_set)
+        if len(all_bids) > 1:
+            donors = list(all_bids)
+            rng_x = random.Random(
+                int.from_bytes(hashlib.sha256(f"{seed_str}::CROSS_POOL_AC".encode("utf-8")).digest()[:8], "big")
+            )
+            rng_x.shuffle(donors)
+            for dst_b, src_b in zip(all_bids, donors):
+                tgt = arena_ac_ov if dst_b in arena_set else mission_ac_ov
+                _old_h, old_p, _old_d = tgt.get(dst_b, (None, None, dst_b))
+                tgt[dst_b] = (db.raw_opponent_ac_headers[src_b], old_p, src_b)
 
     for bid_s, oov in project.opponent_ac_overrides.items():
         bid = int(bid_s)
@@ -411,6 +445,15 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
     if starter_ac.en_surplus < 0:
         warnings.append(f"Starter EN Deficit: {starter_ac.en_surplus}")
 
+    if exp.enabled and exp.allow_illegal_starter:
+        is_legal = True
+        if warnings:
+            warnings = [f"[EXPERIMENTAL BYPASS] {w}" for w in warnings]
+
+    exp_elf = build_experimental_elf_patches(db.iso_path, exp)
+    if has_active_experimental_features(exp):
+        warnings.append(f"EXPERIMENTAL LAB ARMED ({len(exp_elf)} ELF float patches)")
+
     return CompiledProject(
         result=compiled_res,
         mission_pay_overrides=mission_pay_map,
@@ -418,6 +461,7 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
         arena_pilot_name_overrides=arena_pilot_name_overrides,
         opponent_op_mask_overrides=op_mask_ov,
         opponent_ai_overrides=ai_ov,
+        experimental_elf_patches=exp_elf,
         starter_is_legal=is_legal,
         warnings=warnings,
     )
