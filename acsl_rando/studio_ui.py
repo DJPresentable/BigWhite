@@ -138,17 +138,44 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
     display:inline-flex; align-items:center; gap:8px; background:#14090c; border:1px solid #f85149;
     padding:8px 12px; border-radius:8px; cursor:pointer; color:#fff;
   }
-  .exp-locked { opacity:.42; pointer-events:none; filter:grayscale(.35); transition:opacity .15s; }
+  .exp-locked { opacity:.50; filter:grayscale(.3); transition:opacity .15s; }
+  .exp-locked input, .exp-locked select, .exp-locked button { pointer-events:none; }
   .exp-warn-tag {
     font-size:10.5px; font-weight:700; padding:1px 6px; border-radius:5px;
     background:#7f1d1d66; color:#fca5a5; border:1px solid #f8514966; margin-left:4px;
   }
+  body.show-inline-help .field[data-tip]::after,
+  body.show-inline-help .checks label[data-tip]::after,
+  body.show-inline-help .slider-row[data-tip]::after {
+    content: attr(data-tip);
+    display: block;
+    font-size: 11px;
+    line-height: 1.35;
+    color: #8faad4;
+    margin-top: 2px;
+  }
+  body.show-inline-help .checks label[data-tip] { flex-wrap:wrap; max-width:340px; align-items:flex-start; }
+  body.show-inline-help .checks label[data-tip]::after { flex-basis:100%; padding-left:22px; }
+  body.show-inline-help .slider-row[data-tip]::after { grid-column: 1 / -1; margin-top:0; margin-bottom:4px; }
+  .guide-modal-backdrop {
+    position:fixed; inset:0; background:rgba(5,8,15,.82); z-index:300;
+    display:none; align-items:center; justify-content:center; padding:20px;
+  }
+  .guide-modal-backdrop.open { display:flex; }
+  .guide-modal {
+    background:var(--card); border:1px solid var(--border); border-radius:12px;
+    width:min(960px,96vw); max-height:86vh; display:flex; flex-direction:column; padding:18px; gap:12px;
+    box-shadow:0 18px 50px rgba(0,0,0,.65);
+  }
+  .guide-list { overflow:auto; display:grid; gap:10px; padding-right:4px; }
+  .guide-item { background:#0c111b; border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+  .guide-item b { color:var(--accent); font-size:13px; }
 </style>
 </head>
 <body>
 <header class="topbar">
   <div class="bar-group">
-    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill">v4.3.0</span></div>
+    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill">v4.4.0</span></div>
     <select id="engineModeSel" onchange="toggleRandomizeMode()">
       <option value="1">Mode: Randomizer + Editor</option>
       <option value="0">Mode: Pure Editor (Vanilla Base)</option>
@@ -160,6 +187,8 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
     <button id="btnBrowseIso" onclick="browseFile('iso','isoPathInp')">Browse ISO</button>
     <button id="btnLoadIso" onclick="loadIsoFromInput()">Load ISO</button>
     <button id="btnResetAll" class="danger" onclick="resetEdits('all')">Reset All Edits</button>
+    <button id="btnToggleInlineHelp" onclick="toggleInlineHelp()">Inline Info: OFF</button>
+    <button id="btnOpenGuide" onclick="openOptionGuide()">? Option Guide</button>
     <button id="btnGoBuild" class="primary" onclick="goTab('build')">Build ISO &rarr;</button>
   </div>
 </header>
@@ -531,8 +560,58 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
         </p>
       </div>
     </div>
+
+    <div class="card" id="customCloneCard" style="display:none;margin-top:14px;">
+      <h3>Custom Enemy Clone Army Builder (All 84 Opponents) <span class="pill pill-warn">CLONE STUDIO</span></h3>
+      <p class="sub" style="margin:0 0 10px 0;">Design a custom 14-part AC (plus Paint, OP-INTENSIFY, and AI Brain). When <b>Clone Army Mode = custom_clone</b>, all 53 Arena/EX + 31 Mission enemy ACs become clones of this AC!</p>
+      <div class="bar-group" style="margin-bottom:10px;">
+        <button id="btnCcCopyStarter" onclick="copyStarterToCustomClone()">Copy Starter AC</button>
+        <button id="btnCcCopyChamp" onclick="copyChampToCustomClone()">Copy Champion #1 (4350)</button>
+        <select id="ccCopyOppSel" style="min-width:220px;"></select>
+        <button id="btnCcCopyOpp" onclick="copyOppToCustomClone()">Copy Opponent</button>
+        <button id="btnCcRandomize" onclick="randomizeCustomClone()">Randomize Build</button>
+      </div>
+      <div class="card" id="customCloneStats" style="background:#0c111b;margin-bottom:12px;padding:10px;"></div>
+      <div class="form-grid" id="customCloneSlotsGrid"></div>
+      <div class="grid2" style="margin-top:12px;">
+        <div>
+          <h4 style="margin:0 0 8px 0;color:#fff;font-size:13.5px;">Clone AC Paint Scheme</h4>
+          <div class="swatch-grid" id="customClonePaintGrid"></div>
+          <div class="bar-group" style="margin-top:10px;">
+            <button class="primary" onclick="saveCustomClonePaint()">Save Clone Paint</button>
+            <select id="ccPaintThemeSel"></select>
+            <button onclick="applyCustomClonePaintTheme()">Apply Theme</button>
+          </div>
+        </div>
+        <div>
+          <h4 style="margin:0 0 8px 0;color:#fff;font-size:13.5px;">Clone OP-INTENSIFY &amp; AI Brain</h4>
+          <div class="form-grid">
+            <div class="field"><label>Clone Army OP-I</label>
+              <select id="exp_clone_custom_opi" onchange="saveCustomClone()"></select>
+            </div>
+            <div class="field"><label>Clone Army AI Brain</label>
+              <select id="exp_clone_custom_ai_donor" onchange="saveCustomClone()"></select>
+            </div>
+          </div>
+          <div class="bar-group" style="margin-top:12px;">
+            <button class="primary" onclick="saveCustomClone()">Save Custom Clone Army</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </section>
 </main>
+
+<div class="guide-modal-backdrop" id="optionGuideModal" onclick="if(event.target===this)closeOptionGuide()">
+  <div class="guide-modal" role="dialog" aria-label="Option Guide">
+    <div class="bar-group" style="justify-content:space-between;">
+      <h3 style="margin:0;color:#fff;">BigWhite Complete Option &amp; Preset Guide</h3>
+      <button onclick="closeOptionGuide()">Close (Esc)</button>
+    </div>
+    <input type="search" id="guideSearchInp" placeholder="Search presets, sliders, Experimental Lab, enemy AI, stats..." oninput="renderOptionGuide()" style="width:100%;" />
+    <div class="guide-list" id="optionGuideList"></div>
+  </div>
+</div>
 
 <div class="toast" id="toastBox"></div>
 <div class="bw-tooltip" id="bwTooltip" role="tooltip"></div>
@@ -876,7 +955,7 @@ function renderExperimentalTab() {
   document.getElementById('expControlsGrid').classList.toggle('exp-locked', !ec.enabled);
   fillSelect('exp_weapon_break_mode', ST.options.weapon_break_modes || ['vanilla','disabled','fragile_2x','glass_5x'], ec.weapon_break_mode || 'vanilla');
   fillSelect('exp_ai_chaos_mode', ST.options.ai_chaos_modes || ['vanilla','psycho_1f','rushdown_blade','coward_kite','lobotomy_drunk','franken_ai'], ec.ai_chaos_mode || 'vanilla');
-  fillSelect('exp_clone_army_mode', ST.options.clone_army_modes || ['off','player_clones','champion_clones'], ec.clone_army_mode || 'off');
+  fillSelect('exp_clone_army_mode', ST.options.clone_army_modes || ['off','player_clones','champion_clones','custom_clone'], ec.clone_army_mode || 'off');
   ['no_overweight_penalty','heaven_or_hell','sandbox_unlimited_build','rapid_fire_weapons','cross_pool_ac_shuffle','allow_illegal_starter'].forEach(k => {
     const el = document.getElementById('exp_' + k);
     if (el) el.checked = !!ec[k];
@@ -906,8 +985,206 @@ function renderExperimentalTab() {
       <input type="number" id="ev_${k}" min="${mn}" max="${mx}" step="${st}" value="${val}" onchange="document.getElementById('es_${k}').value=this.value" />
     </div>`;
   }).join('');
+  renderCustomCloneEditor();
 }
+
+function _getCloneSlotsOrDefault(ec) {
+  if (ec && Array.isArray(ec.clone_custom_slots) && ec.clone_custom_slots.length === 14) {
+    return ec.clone_custom_slots.slice();
+  }
+  const ch = ST && ST.compiled && Array.isArray(ST.compiled.champion_slots) && ST.compiled.champion_slots.length === 14
+    ? ST.compiled.champion_slots
+    : null;
+  if (ch && ch.some(x => x > 0)) return ch.slice();
+  return (ST && ST.compiled && ST.compiled.starter && Array.isArray(ST.compiled.starter.slots))
+    ? ST.compiled.starter.slots.slice()
+    : new Array(14).fill(0);
+}
+
+function _getClonePaintOrDefault(ec) {
+  if (ec && ec.clone_custom_paint_hex && ec.clone_custom_paint_hex.length === 160) {
+    return ec.clone_custom_paint_hex;
+  }
+  if (ST && ST.compiled && ST.compiled.champion_paint_hex && ST.compiled.champion_paint_hex.length === 160) {
+    return ST.compiled.champion_paint_hex;
+  }
+  return (ST && ST.compiled && ST.compiled.starter_paint_hex) || '00'.repeat(80);
+}
+
+function renderCustomCloneEditor() {
+  const card = document.getElementById('customCloneCard');
+  if (!card || !ST) return;
+  const ec = ST.project.experimental || {};
+  const show = (ec.clone_army_mode || 'off') === 'custom_clone';
+  card.style.display = show ? 'block' : 'none';
+  card.classList.toggle('exp-locked', !ec.enabled);
+  if (!show) return;
+
+  const oppSel = document.getElementById('ccCopyOppSel');
+  if (oppSel && ST.opponents) {
+    const prev = oppSel.value;
+    oppSel.innerHTML = ST.opponents.map(o => `<option value="${o.bnd_id}">BND ${o.bnd_id}: ${esc(o.label)}</option>`).join('');
+    if (prev) oppSel.value = prev;
+  }
+
+  const slotNames = ['Head','Core','Arms','Legs','Booster','FCS','Generator','Radiator','Inside','Extension','R-Back','L-Back','R-Arm','L-Arm'];
+  const slotToCat = [0,1,2,3,4,5,6,7,8,9,10,10,11,12];
+  const req = new Set([0,1,2,3,5,6,7]);
+  const slots = _getCloneSlotsOrDefault(ec);
+
+  let ap = 0, wt = 0, en = 0, maxLeg = 0, maxCore = 0, enOut = 0;
+  const partMap = {};
+  for (const p of ST.parts) partMap[p.cat + ':' + p.pidx] = p;
+  for (let si = 0; si < 14; si++) {
+    const pidx = slots[si];
+    if (!pidx) continue;
+    const pt = partMap[slotToCat[si] + ':' + pidx];
+    if (!pt) continue;
+    ap += pt.ap || 0;
+    wt += pt.weight || 0;
+    en += pt.en_drain || 0;
+    if (si === 1) maxCore = pt.max_weight || 0;
+    if (si === 3) maxLeg = pt.max_leg_weight || 0;
+    if (si === 6) enOut = pt.en_output || 0;
+  }
+  const headPt = slots[0] ? partMap['0:' + slots[0]] : null;
+  const armPt = slots[2] ? partMap['2:' + slots[2]] : null;
+  const legPt = slots[3] ? partMap['3:' + slots[3]] : null;
+  const coreLoad = wt - (legPt ? legPt.weight || 0 : 0);
+  const legLoad = wt - (legPt ? legPt.weight || 0 : 0);
+  const _armWt = armPt ? armPt.weight || 0 : 0;
+  const _hdWt = headPt ? headPt.weight || 0 : 0;
+  const enSurplus = enOut - en;
+
+  const statsEl = document.getElementById('customCloneStats');
+  if (statsEl) {
+    statsEl.innerHTML = `<div class="grid3">
+      <div><b>Total AP:</b> ${ap}</div>
+      <div><b>Total Weight:</b> ${legLoad} / Leg Cap ${maxLeg} ${maxLeg && legLoad > maxLeg ? '<span class="pill pill-bad">OVERWT</span>' : ''}</div>
+      <div><b>EN Balance:</b> ${en} / ${enOut} (Surplus ${enSurplus >= 0 ? '+' : ''}${enSurplus}) ${enSurplus < 0 ? '<span class="pill pill-bad">EN DEF</span>' : ''}</div>
+    </div>`;
+  }
+
+  document.getElementById('customCloneSlotsGrid').innerHTML = slotNames.map((nm, si) => {
+    const cat = slotToCat[si];
+    const cands = ST.parts.filter(p => p.cat === cat);
+    const cur = slots[si];
+    const optHtml = (req.has(si) ? '' : '<option value="0">(None)</option>') + cands.map(p => `<option value="${p.pidx}" ${p.pidx===cur?'selected':''}>${esc(p.display_name)}</option>`).join('');
+    return `<div class="field"><label>${esc(nm)}</label><select id="cc_s_${si}" onchange="saveCustomClone()">${optHtml}</select></div>`;
+  }).join('');
+
+  const phex = _getClonePaintOrDefault(ec);
+  const swLabels = [['Base',0],['Optional',12],['Detail',24],['Joint',36],['Weapon',48]];
+  document.getElementById('customClonePaintGrid').innerHTML = swLabels.map(([lbl, off]) => {
+    const hexCol = '#' + phex.slice(off*2, off*2 + 6);
+    return `<div class="swatch"><span class="sub">${lbl}</span><input type="color" id="cc_sw_${off}" value="${hexCol}" /></div>`;
+  }).join('');
+  fillSelect('ccPaintThemeSel', ST.options.paint_themes.filter(t => t !== 'vanilla'), 'nineball');
+  fillSelect('exp_clone_custom_opi', ST.options.clone_custom_opi_modes || ['keep','none','opi','full_op'], ec.clone_custom_opi || 'keep');
+
+  const aiSel = document.getElementById('exp_clone_custom_ai_donor');
+  if (aiSel) {
+    const aiOpts = '<option value="0">(Keep Opponent / AI Mutator)</option>' +
+      (ST.opponents || []).filter(x => x.has_ai).map(x => `<option value="${x.bnd_id}">BND ${x.bnd_id}: ${esc(x.label)}</option>`).join('');
+    aiSel.innerHTML = aiOpts;
+    aiSel.value = String(ec.clone_custom_ai_donor || 0);
+  }
+}
+
+function _buildCustomClonePaintHex(baseHex) {
+  const bytes = [];
+  for (let i = 0; i < baseHex.length; i += 2) bytes.push(parseInt(baseHex.slice(i, i + 2), 16));
+  [0, 12, 24, 36, 48].forEach(off => {
+    const hxEl = document.getElementById('cc_sw_' + off);
+    if (!hxEl) return;
+    const hx = hxEl.value;
+    bytes[off] = parseInt(hx.slice(1,3), 16);
+    bytes[off+1] = parseInt(hx.slice(3,5), 16);
+    bytes[off+2] = parseInt(hx.slice(5,7), 16);
+  });
+  return bytes.map(b => b.toString(16).padStart(2,'0')).join('');
+}
+
+async function saveCustomClone(extraPatch) {
+  const ec = (ST && ST.project && ST.project.experimental) || {};
+  const slots = [];
+  for (let i = 0; i < 14; i++) {
+    const el = document.getElementById('cc_s_' + i);
+    slots.push(el ? parseInt(el.value || '0', 10) : 0);
+  }
+  const opiEl = document.getElementById('exp_clone_custom_opi');
+  const aiEl = document.getElementById('exp_clone_custom_ai_donor');
+  const patch = Object.assign({
+    enabled: !!document.getElementById('exp_enabled').checked,
+    clone_army_mode: 'custom_clone',
+    clone_custom_slots: slots,
+    clone_custom_paint_hex: _getClonePaintOrDefault(ec),
+    clone_custom_opi: opiEl ? opiEl.value : (ec.clone_custom_opi || 'keep'),
+    clone_custom_ai_donor: aiEl ? parseInt(aiEl.value || '0', 10) : (ec.clone_custom_ai_donor || 0),
+  }, extraPatch || {});
+  await pushProjectPatch({experimental: patch});
+  toast('Updated Custom Clone Army AC');
+}
+
+async function saveCustomClonePaint() {
+  const ec = (ST && ST.project && ST.project.experimental) || {};
+  const paintHex = _buildCustomClonePaintHex(_getClonePaintOrDefault(ec));
+  await saveCustomClone({clone_custom_paint_hex: paintHex});
+}
+
+async function applyCustomClonePaintTheme() {
+  const theme = document.getElementById('ccPaintThemeSel').value;
+  ST = await api('/api/apply-preset', {clone_paint_theme: theme});
+  saveAutoSave();
+  renderAll();
+  toast('Applied clone paint theme: ' + theme);
+}
+
+async function copyStarterToCustomClone() {
+  if (!ST || !ST.compiled || !ST.compiled.starter) return;
+  await saveCustomClone({
+    clone_custom_slots: ST.compiled.starter.slots.slice(),
+    clone_custom_paint_hex: ST.compiled.starter_paint_hex || '',
+  });
+}
+
+async function copyChampToCustomClone() {
+  if (!ST || !ST.compiled) return;
+  await saveCustomClone({
+    clone_custom_slots: (ST.compiled.champion_slots || []).slice(),
+    clone_custom_paint_hex: ST.compiled.champion_paint_hex || '',
+    clone_custom_ai_donor: 4350,
+  });
+}
+
+async function copyOppToCustomClone() {
+  const sel = document.getElementById('ccCopyOppSel');
+  if (!sel || !ST || !ST.opponents) return;
+  const bid = parseInt(sel.value, 10);
+  const opp = ST.opponents.find(x => x.bnd_id === bid);
+  if (!opp) return;
+  await saveCustomClone({
+    clone_custom_slots: opp.slots.slice(),
+    clone_custom_ai_donor: opp.has_ai ? opp.bnd_id : 0,
+  });
+}
+
+async function randomizeCustomClone() {
+  if (!ST || !ST.parts) return;
+  const slotToCat = [0,1,2,3,4,5,6,7,8,9,10,10,11,12];
+  const req = new Set([0,1,2,3,5,6,7]);
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+  const slots = slotToCat.map((cat, si) => {
+    const cands = ST.parts.filter(p => p.cat === cat);
+    if (!cands.length) return 0;
+    if (!req.has(si) && si !== 12 && si !== 4 && Math.random() < 0.25) return 0;
+    return pick(cands).pidx;
+  });
+  await saveCustomClone({clone_custom_slots: slots});
+}
+
 async function pushExpUpdate() {
+  const ec = (ST && ST.project && ST.project.experimental) || {};
   const keys = [
     'p1_damage_taken_mult','vs_damage_mult','heat_buildup_mult','turn_speed_mult',
     'boost_speed_mult','en_regen_mult','boost_drain_mult','knockback_mult',
@@ -919,6 +1196,10 @@ async function pushExpUpdate() {
     weapon_break_mode: document.getElementById('exp_weapon_break_mode').value,
     ai_chaos_mode: document.getElementById('exp_ai_chaos_mode').value,
     clone_army_mode: document.getElementById('exp_clone_army_mode').value,
+    clone_custom_slots: Array.isArray(ec.clone_custom_slots) ? ec.clone_custom_slots.slice() : [],
+    clone_custom_paint_hex: ec.clone_custom_paint_hex || '',
+    clone_custom_opi: ec.clone_custom_opi || 'keep',
+    clone_custom_ai_donor: ec.clone_custom_ai_donor || 0,
     no_overweight_penalty: !!document.getElementById('exp_no_overweight_penalty').checked,
     heaven_or_hell: !!document.getElementById('exp_heaven_or_hell').checked,
     sandbox_unlimited_build: !!document.getElementById('exp_sandbox_unlimited_build').checked,
@@ -1262,6 +1543,8 @@ const TIP_MAP = {
   btnBrowseIso: 'Pick your clean USA Silent Line ISO from disk (original file is never altered).',
   btnLoadIso: 'Parse all 428 parts, OTH stat blocks, combat weapon BNDs, 34 missions, 41 Arena ranks, and 84 opponent ACs from the ISO.',
   btnResetAll: 'Clear all manual part, starter, difficulty, mission, and opponent overrides back to default (also clears browser auto-save).',
+  btnToggleInlineHelp: 'Show or hide inline help descriptions directly underneath every option, slider, and checkbox (no hovering needed!).',
+  btnOpenGuide: 'Open the full searchable Option & Preset Guide modal listing every mode preset, randomizer rule, difficulty slider, and Experimental Lab setting.',
   btnGoBuild: 'Jump straight to Tab 7 (Build & Export) to write your patched ISO and trackers.',
   seedInp: 'Any text or hex seed. Identical Seed + settings produce the exact same randomized ISO.',
   btnNewSeed: 'Roll a fresh random 8-character hex seed.',
@@ -1328,7 +1611,9 @@ const TIP_MAP = {
   btnResetExp: 'Immediately turn OFF and reset every Experimental Lab slider and switch back to vanilla 1.0x.',
   exp_weapon_break_mode: 'Patches SLUS_206.44 wepdst_cons threshold (vanilla 250.0): disabled prevents arms/weapons from ever breaking; glass_5x breaks at 50 damage.',
   exp_ai_chaos_mode: 'Mutates ALL 84 opponent AC AI blocks AND all 75 standalone AI BNDs (5500..5655): psycho_1f (1-frame reflexes & max aggro), rushdown_blade (close-range charge), coward_kite (max spacing/evasion), lobotomy_drunk (scrambled), or franken_ai (spliced AI brains).',
-  exp_clone_army_mode: 'CLONE ARMY: Replaces all 84 Arena/EX/Mission opponent AC builds & paint with your Starter AC (player_clones) or Arena Rank #1 Champion BND 4350 (champion_clones)!',
+  exp_clone_army_mode: 'CLONE ARMY: Replaces all 84 Arena/EX/Mission opponent AC builds & paint with your Starter AC (player_clones), Rank #1 Champion BND 4350 (champion_clones), or a custom AC you design below (custom_clone)!',
+  exp_clone_custom_opi: 'Overrides OP-INTENSIFY on every opponent AC in Custom Clone Army mode: keep, none, opi (Bit 15 unlocked), or full_op (0xFFFF all 10 enhancements).',
+  exp_clone_custom_ai_donor: 'Copies a 5,120-byte opponent AI brain onto all 84 Clone Army opponents (layers cleanly under AI Brain Mutator if active).',
   exp_heaven_or_hell: 'HEAVEN OR HELL: Overrides BOTH p1_damagerate & vs_damagerate to 80.0 (40x damage)! Every shot is lethal for both you and enemies!',
   exp_no_overweight_penalty: 'Sets ow_movespeed_rate_min, ow_oboomove_rate_min, & ow_gndblade_speed_rate_min ELF floats to 1.0 so overweight ACs suffer zero penalty.',
   btnApplyExp: 'Write and verify the active Experimental Lab ELF floats and sandbox overrides.',
@@ -1429,6 +1714,55 @@ function applyStaticTips() {
   window.addEventListener('scroll', () => hideTip(false), true);
   applyStaticTips();
 })();
+
+const INLINE_HELP_KEY = 'bigwhite_inline_help_v4';
+function toggleInlineHelp(forceState) {
+  let on = !document.body.classList.contains('show-inline-help');
+  if (typeof forceState === 'boolean') on = forceState;
+  document.body.classList.toggle('show-inline-help', on);
+  const btn = document.getElementById('btnToggleInlineHelp');
+  if (btn) {
+    btn.textContent = on ? 'Inline Info: ON' : 'Inline Info: OFF';
+    btn.classList.toggle('primary', on);
+  }
+  try { localStorage.setItem(INLINE_HELP_KEY, on ? '1' : '0'); } catch (e) {}
+}
+
+function openOptionGuide() {
+  document.getElementById('optionGuideModal').classList.add('open');
+  renderOptionGuide();
+  const s = document.getElementById('guideSearchInp');
+  if (s) s.focus();
+}
+function closeOptionGuide() {
+  document.getElementById('optionGuideModal').classList.remove('open');
+}
+function renderOptionGuide() {
+  const q = (document.getElementById('guideSearchInp')?.value || '').trim().toLowerCase();
+  const rows = [];
+  const addSec = (group, title, desc) => {
+    if (q && !(group + ' ' + title + ' ' + desc).toLowerCase().includes(q)) return;
+    rows.push(`<div class="guide-item"><div class="sub">${esc(group)}</div><b>${esc(title)}</b><div style="margin-top:3px;color:#cdd9ed;font-size:12.5px;">${esc(desc)}</div></div>`);
+  };
+  if (ST && ST.options) {
+    Object.entries(ST.options.mode_preset_descriptions || {}).forEach(([k, v]) => addSec('Mode Presets (Tab 1)', k, v));
+    Object.entries(ST.options.difficulty_preset_descriptions || {}).forEach(([k, v]) => addSec('Difficulty Presets (Tab 2)', k, v));
+  }
+  Object.entries(DIFF_SLIDER_TIPS || {}).forEach(([k, v]) => addSec('Difficulty Multipliers (Tab 2)', k, v));
+  Object.entries(EXP_SLIDER_TIPS || {}).forEach(([k, v]) => addSec('Experimental Lab Sliders (Tab 8)', k, v));
+  Object.entries(TIP_MAP || {}).forEach(([id, v]) => {
+    const grp = id.startsWith('exp_') || id.startsWith('btnResetExp') || id.startsWith('btnApplyExp') || id === 'tabBtnExp' || id === 'expUnlockLbl'
+      ? 'Experimental Lab (Tab 8)'
+      : (id.startsWith('d_') || id.includes('Diff') ? 'Difficulty & Enemies (Tab 2)' : 'Studio Controls & Randomizer');
+    addSec(grp, id, v);
+  });
+  document.getElementById('optionGuideList').innerHTML = rows.join('') || '<div class="sub">No matching options found.</div>';
+}
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeOptionGuide(); });
+try {
+  if (localStorage.getItem(INLINE_HELP_KEY) === '1') toggleInlineHelp(true);
+} catch (e) {}
 
 refreshState().catch(e => toast('Init error: ' + e.message));
 </script>

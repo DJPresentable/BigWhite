@@ -1269,6 +1269,54 @@ def test_v430_experimental_ai_physics_clones_and_bonus(db):
     print("[PASS] v4.3.0 Experimental Lab (.rodata gravity/jump/blade, OBoost, Flare, 5 AI Mutators + 75 AI BNDs, Clone Army, Heaven or Hell, BND 2200 bonus scaling) verified")
 
 
+def test_v440_custom_clone_army_and_ui(db):
+    starter_slots = tuple(db.vanilla_starter_slots)
+    custom_slots = (
+        starter_slots[0], starter_slots[1], starter_slots[2], starter_slots[3],
+        starter_slots[4], starter_slots[5], starter_slots[6], starter_slots[7],
+        0, 0, starter_slots[10], starter_slots[11], starter_slots[12], starter_slots[13],
+    )
+    custom_paint = generate_paint_bytes("nineball", random.Random(440))
+    custom_paint_hex = custom_paint.hex()
+
+    exp = ExperimentalConfig(
+        enabled=True,
+        clone_army_mode="custom_clone",
+        clone_custom_slots=custom_slots,
+        clone_custom_paint_hex=custom_paint_hex,
+        clone_custom_opi="full_op",
+        clone_custom_ai_donor=4350,
+    )
+    proj = ModProject(
+        randomize_enabled=False,
+        randomizer=RandomizerConfig(seed="V440_CUSTOM_CLONE"),
+        experimental=exp,
+    )
+    decoded = decode_project_code(encode_project_code(proj))
+    assert decoded.experimental == exp
+
+    cp = compile_project(db, decoded)
+    assert len(cp.result.arena_ac_overrides) == 53 and len(cp.result.mission_ac_overrides) == 31
+    assert cp.opponent_op_mask_overrides[4250] == (0xFFFF, 0x8000)
+    assert cp.opponent_op_mask_overrides[4310] == (0xFFFF, 0x8000)
+
+    with tempfile.TemporaryDirectory() as td:
+        out_iso = os.path.join(td, "v440_cclone.iso")
+        final_iso, _sp = build_compiled_iso(ISO_PATH, out_iso, db, cp)
+        expected_slots_bytes = struct.pack("<14H", *custom_slots)
+        expected_opi_bytes = struct.pack("<2I", 0xFFFF, 0x8000)
+        expected_ai_bytes = db.raw_opponent_ai_blocks[4350]
+        with SilentLineIso(final_iso) as piso:
+            for bid in (4250, 4310):
+                b = piso.read_bnd(bid)
+                assert b[0:28] == expected_slots_bytes
+                assert b[0x20:0x70] == custom_paint
+                assert b[0x70:0x78] == expected_opi_bytes
+                assert b[0x80:0x1480] == expected_ai_bytes
+
+    print("[PASS] v4.4.0 Custom Clone Army (custom 14 slots, paint, OP-I 0xFFFF, AI donor) Share Code & ISO verified")
+
+
 def test_studio_http_api(db):
     session = StudioSession(initial_iso=ISO_PATH, skip_update_check=True)
     srv = make_studio_server(session, port=0)
@@ -1282,6 +1330,9 @@ def test_studio_http_api(db):
         assert "bwTooltip" in html_page and "helpBar" in html_page and "TIP_MAP" in html_page
         assert "tab-exp" in html_page and "Experimental Lab" in html_page
         assert "exp_ai_chaos_mode" in html_page and "exp_heaven_or_hell" in html_page
+        assert "btnToggleInlineHelp" in html_page and "btnOpenGuide" in html_page
+        assert "optionGuideModal" in html_page and "customCloneCard" in html_page
+        assert "show-inline-help" in html_page
 
         upd = json.loads(urllib.request.urlopen(f"{base}/api/update-status").read().decode("utf-8"))
         assert upd["current_version"] == __version__ and upd["available"] is False
@@ -1289,7 +1340,9 @@ def test_studio_http_api(db):
         state = json.loads(urllib.request.urlopen(f"{base}/api/state").read().decode("utf-8"))
         assert "rags_to_raven" in state["options"]["mode_presets"]
         assert len(state["options"]["ai_chaos_modes"]) == 6
-        assert len(state["options"]["clone_army_modes"]) == 3
+        assert len(state["options"]["clone_army_modes"]) == 4 and "custom_clone" in state["options"]["clone_army_modes"]
+        assert len(state["options"]["clone_custom_opi_modes"]) == 4
+        assert len(state["compiled"]["champion_slots"]) == 14 and len(state["compiled"]["champion_paint_hex"]) == 160
         assert len(state["parts"]) == 428 and len(state["missions"]) == 34 and len(state["arena_ladder"]) == 41
         assert state["compiled"]["share_code"].startswith("BIGWHITE-")
         assert state["compiled"]["experimental_active"] is False
@@ -1309,6 +1362,17 @@ def test_studio_http_api(db):
 
         st_exp = post_json("/api/project", {"patch": {"experimental": {"enabled": True, "p1_damage_taken_mult": 2.0}}})
         assert st_exp["compiled"]["experimental_active"] is True
+        st_cc = post_json("/api/project", {"patch": {"experimental": {
+            "enabled": True,
+            "clone_army_mode": "custom_clone",
+            "clone_custom_slots": list(db.vanilla_starter_slots),
+            "clone_custom_opi": "full_op",
+            "clone_custom_ai_donor": 4350,
+        }}})
+        assert st_cc["compiled"]["experimental_active"] is True
+        assert st_cc["project"]["experimental"]["clone_army_mode"] == "custom_clone"
+        st_cp = post_json("/api/apply-preset", {"clone_paint_theme": "nineball"})
+        assert len(st_cp["project"]["experimental"]["clone_custom_paint_hex"]) == 160
         st_exp_rst = post_json("/api/reset-edits", {"scope": "experimental"})
         assert st_exp_rst["compiled"]["experimental_active"] is False
 
@@ -1356,5 +1420,6 @@ if __name__ == "__main__":
     test_auto_updater_version_download_and_swap()
     test_experimental_lab_elf_floats_and_e2e(database)
     test_v430_experimental_ai_physics_clones_and_bonus(database)
+    test_v440_custom_clone_army_and_ui(database)
     test_studio_http_api(database)
     print("\nALL BIGWHITE TESTS PASSED!")

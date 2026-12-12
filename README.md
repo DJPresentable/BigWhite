@@ -2,7 +2,7 @@
   <img src="assets/bigwhite.png" alt="BigWhite Pixel Icon" width="76" align="left" style="margin-right: 14px;" />
 </p>
 
-# BigWhite (`v4.3.0`) — *Silent Line: Armored Core* Editor, Difficulty Engine & Randomizer
+# BigWhite (`v4.4.0`) — *Silent Line: Armored Core* Editor, Difficulty Engine & Randomizer
 
 <br clear="left"/>
 
@@ -19,7 +19,7 @@
 2. **Pick your own clean USA *Silent Line: Armored Core* ISO** (`SLUS-20644`) using **Browse ISO** at the top. *(Your original ISO is never modified — BigWhite always writes a separate copy.)*
 3. **Pick a preset, tweak difficulty or parts, and click `Build ISO`** — load the generated `.iso` into **PCSX2** or PS2 hardware and play!
 
-- **Live Hover Tooltips & Bottom Help Bar:** Hovering over any dropdown, slider, checkbox, or button in the Web Studio displays an instant description floating tooltip plus a persistent explanation bar at the bottom of the window.
+- **Inline Descriptions, Searchable Guide & Hover Tooltips:** Toggle **Inline Info** right in the top bar to display full descriptions directly underneath every option (no hovering needed), click **`? Option Guide`** for a searchable full reference modal, or hover any control for tooltips + bottom help bar.
 - **Automatic Updates:** `BigWhite.exe` automatically checks GitHub Releases on startup and installs newer versions seamlessly (pass `--no-update-check` to skip).
 - **PCSX2 Save Safety:** Patched ISOs automatically use disc ID `ACSL_RND.01` and volume label `BIGWHITE_<SEED>`, keeping memory-card saves and PCSX2 game settings separate from vanilla *Silent Line*.
 
@@ -50,7 +50,7 @@ BigWhite works either as a **Pure Editor** (on top of vanilla *Silent Line*), a 
 8. **`⚠ Experimental Lab` (Opt-In — Gated Behind Master Safety Lock):** Completely separate, warning-wrapped lab for direct binary/engine mods (nothing applies unless explicitly unlocked):
    - **Live `SLUS_206.44` `.data` & `.rodata` Physics / Combat Floats:** Player Damage Taken (including hits from Big Whites, MTs & bosses), VS/Opponent Damage Rate, Heat Buildup, Turn Speed, Boost/Flight Speed, EN Recharge, Booster EN Drain, Knockback Force, Gravity & Fall Speed, Jump Impulse, Laser Blade Lunge Distance, Overboost Speed & Accel, Flare Chaos, AI Missile Avoidance, Weapon Breaking (`wepdst_cons`), and No Overweight Move/Boost/Blade Penalty.
    - **Enemy AI Brain Mutators (`ai_chaos_mode`):** `psycho_1f`, `rushdown_blade`, `coward_kite`, `lobotomy_drunk`, and `franken_ai` applied across all 84 opponent ACs (`53` Arena/EX + `31` Mission ACs) **plus** all 75 standalone AI BNDs (`5500..5655`).
-   - **Clone Army (`clone_army_mode`):** Replace all 84 Arena/EX/Mission opponents with clones of your Starter AC (`player_clones`) or Arena Rank #1 Champion `BND 4350` (`champion_clones`).
+   - **Clone Army (`clone_army_mode`):** Replace all 84 Arena/EX/Mission opponents with clones of your Starter AC (`player_clones`), Arena Rank #1 Champion `BND 4350` (`champion_clones`), or your own custom-built 14-slot AC + Paint + OP-I + AI Brain in the **Custom Enemy Clone Army Builder** (`custom_clone`).
    - **Heaven or Hell & Mission Bonus Scaling:** One-hit-KO `80.0` global damage rates (`heaven_or_hell`), plus `mission_bonus_mult` scaling all 81 non-zero `i32` bonus/penalty amounts across `BND 2200..2252` while preserving Shift-JIS label strings.
    - **Sandbox Chaos Switches:** Zero-Weight / 32,000 EN Sandbox, 4× Rapid-Fire Reload Cut (OTH + Live Combat BNDs), Cross-Pool 84-AC Chaos, and Illegal Starter Bypass.
 

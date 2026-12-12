@@ -21,7 +21,8 @@ AI_CHAOS_MODES: Tuple[str, ...] = (
     "lobotomy_drunk",
     "franken_ai",
 )
-CLONE_ARMY_MODES: Tuple[str, ...] = ("off", "player_clones", "champion_clones")
+CLONE_ARMY_MODES: Tuple[str, ...] = ("off", "player_clones", "champion_clones", "custom_clone")
+CLONE_CUSTOM_OPI_MODES: Tuple[str, ...] = ("keep", "none", "opi", "full_op")
 
 # Verified live SLUS_206.44 tuning & .rodata VAs (confirmed via .text LWC1 disassembly)
 VA_JUMPSPD = 0x33FC78
@@ -124,6 +125,10 @@ class ExperimentalConfig:
     ai_missile_avoid_mult: float = 1.0
     ai_chaos_mode: str = "vanilla"
     clone_army_mode: str = "off"
+    clone_custom_slots: Tuple[int, ...] = ()
+    clone_custom_paint_hex: str = ""
+    clone_custom_opi: str = "keep"
+    clone_custom_ai_donor: int = 0
     heaven_or_hell: bool = False
     mission_bonus_mult: float = 1.0
 
@@ -139,6 +144,22 @@ def validate_experimental_config(cfg: ExperimentalConfig) -> ExperimentalConfig:
     clone_mode = (cfg.clone_army_mode or "off").strip().lower()
     if clone_mode not in CLONE_ARMY_MODES:
         raise ValueError(f"Unknown clone_army_mode: {cfg.clone_army_mode!r}")
+    custom_opi = (cfg.clone_custom_opi or "keep").strip().lower()
+    if custom_opi not in CLONE_CUSTOM_OPI_MODES:
+        raise ValueError(f"Unknown clone_custom_opi: {cfg.clone_custom_opi!r}")
+
+    raw_slots = tuple(int(x) for x in (cfg.clone_custom_slots or ()))
+    if len(raw_slots) not in (0, 14):
+        raise ValueError(f"clone_custom_slots must have 0 or 14 entries, got {len(raw_slots)}")
+    clean_slots = tuple(max(0, min(255, x)) for x in raw_slots)
+
+    clean_paint = (cfg.clone_custom_paint_hex or "").strip().lower()
+    if clean_paint:
+        raw_pb = bytes.fromhex(clean_paint)
+        if len(raw_pb) != 80:
+            raise ValueError(f"clone_custom_paint_hex must decode to 80 bytes, got {len(raw_pb)}")
+
+    clean_ai_donor = max(0, int(cfg.clone_custom_ai_donor or 0))
 
     def _cf(v: float, lo: float, hi: float) -> float:
         return round(max(lo, min(hi, float(v))), 3)
@@ -167,6 +188,10 @@ def validate_experimental_config(cfg: ExperimentalConfig) -> ExperimentalConfig:
         ai_missile_avoid_mult=_cf(cfg.ai_missile_avoid_mult, 0.0, 5.0),
         ai_chaos_mode=ai_mode,
         clone_army_mode=clone_mode,
+        clone_custom_slots=clean_slots,
+        clone_custom_paint_hex=clean_paint,
+        clone_custom_opi=custom_opi,
+        clone_custom_ai_donor=clean_ai_donor,
         heaven_or_hell=bool(cfg.heaven_or_hell),
         mission_bonus_mult=_cf(cfg.mission_bonus_mult, 0.0, 5.0),
     )

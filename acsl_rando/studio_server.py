@@ -24,6 +24,7 @@ from .difficulty import (
 from .experimental import (
     AI_CHAOS_MODES,
     CLONE_ARMY_MODES,
+    CLONE_CUSTOM_OPI_MODES,
     WEAPON_BREAK_MODES,
     ExperimentalConfig,
     has_active_experimental_features,
@@ -163,6 +164,7 @@ class StudioSession:
                 "weapon_break_modes": list(WEAPON_BREAK_MODES),
                 "ai_chaos_modes": list(AI_CHAOS_MODES),
                 "clone_army_modes": list(CLONE_ARMY_MODES),
+                "clone_custom_opi_modes": list(CLONE_CUSTOM_OPI_MODES),
                 "shop_curves": list(SHOP_CURVES),
                 "shop_tier_paces": list(SHOP_TIER_PACES),
                 "economy_modes": list(ECONOMY_MODES),
@@ -199,6 +201,8 @@ class StudioSession:
                         "starter": {"slots": [0]*14, "total_ap": 0, "leg_load": 0, "max_leg_weight": 0, "core_load": 0, "max_core_weight": 0, "total_en_drain": 0, "en_output": 0, "en_surplus": 0},
                         "starter_paint_hex": "00" * 80,
                         "starter_stash_keys": [],
+                        "champion_slots": [0] * 14,
+                        "champion_paint_hex": "00" * 80,
                     },
                     "parts": [],
                     "missions": [],
@@ -386,6 +390,8 @@ class StudioSession:
                     },
                     "starter_paint_hex": paint_bytes.hex(),
                     "starter_stash_keys": [f"{p.cat}:{p.pidx}" for p in res.starter_stash],
+                    "champion_slots": list(struct.unpack_from("<14H", db.raw_opponent_ac_headers[4350], 0)),
+                    "champion_paint_hex": db.raw_opponent_ac_headers[4350][0x20:0x70].hex(),
                 },
                 "parts": parts_out,
                 "missions": missions_out,
@@ -595,6 +601,7 @@ def make_studio_server(session: StudioSession, port: int = 0) -> ThreadingHTTPSe
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", "no-store")
                     self.end_headers()
                     self.wfile.write(raw)
                 elif self.path == "/api/state":
@@ -647,6 +654,14 @@ def make_studio_server(session: StudioSession, port: int = 0) -> ThreadingHTTPSe
                             pb = generate_paint_bytes(body["paint_theme_hex"], rng)
                             if pb:
                                 session.project.starter_paint_hex = pb.hex()
+                        if "clone_paint_theme" in body:
+                            import hashlib, random
+                            rng = random.Random(int.from_bytes(hashlib.sha256(f"{session.project.randomizer.seed}::CLONE_PAINT_PICK".encode()).digest()[:8], "big"))
+                            pb = generate_paint_bytes(body["clone_paint_theme"], rng)
+                            if pb:
+                                session.project.experimental = validate_experimental_config(
+                                    replace(session.project.experimental, clone_custom_paint_hex=pb.hex())
+                                )
                         session.recompile()
                     self._send_json(200, session.state_payload())
                 elif self.path == "/api/restore-project":

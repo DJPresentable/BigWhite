@@ -38,6 +38,8 @@ from .parts_db import (
     AI_BLOCK_SIZE,
     ARENA_BIO_BND_START,
     ARENA_LADDER_COUNT,
+    OP_INTENSIFY_BIT,
+    OP_INTENSIFY_FULL_ENH,
     GamePartsDatabase,
     Part,
     SLOT_TO_CAT,
@@ -76,7 +78,7 @@ def _parse_key(text: str) -> Tuple[int, int]:
 class ModProject:
     """Serializable Editor + Randomizer project (.bwmod)."""
 
-    version: str = "4.3.0"
+    version: str = "4.4.0"
     randomize_enabled: bool = True
     randomizer: RandomizerConfig = field(default_factory=RandomizerConfig)
     difficulty: DifficultyConfig = field(default_factory=DifficultyConfig)
@@ -130,7 +132,7 @@ class ModProject:
         )
 
         return cls(
-            version=str(data.get("version", "4.3.0")),
+            version=str(data.get("version", "4.4.0")),
             randomize_enabled=bool(data.get("randomize_enabled", True)),
             randomizer=rcfg,
             difficulty=dcfg,
@@ -397,6 +399,19 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
             clone_slots_raw = champ_hdr[0:28]
             clone_paint_raw = champ_hdr[0x20:0x70]
             donor_bid = 4350
+        elif exp.clone_army_mode == "custom_clone":
+            champ_hdr = db.raw_opponent_ac_headers[4350]
+            clone_slots_raw = (
+                struct.pack("<14H", *exp.clone_custom_slots)
+                if len(exp.clone_custom_slots) == 14
+                else champ_hdr[0:28]
+            )
+            clone_paint_raw = (
+                bytes.fromhex(exp.clone_custom_paint_hex)
+                if len(exp.clone_custom_paint_hex) == 160
+                else champ_hdr[0x20:0x70]
+            )
+            donor_bid = 4350
         else:
             raise ValueError(f"Unknown clone_army_mode: {exp.clone_army_mode!r}")
         for bid in sorted(arena_set | mission_set):
@@ -406,6 +421,16 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
             hdr_buf[0:28] = clone_slots_raw
             hdr_buf[0x20:0x70] = clone_paint_raw
             tgt[bid] = (bytes(hdr_buf), clone_paint_raw, donor_bid)
+            if exp.clone_army_mode == "custom_clone":
+                if exp.clone_custom_opi == "none":
+                    op_mask_ov[bid] = (0, 0)
+                elif exp.clone_custom_opi == "opi":
+                    m0, m1 = op_mask_ov.get(bid, db.raw_opponent_op_masks[bid])
+                    op_mask_ov[bid] = (m0, m1 | OP_INTENSIFY_BIT)
+                elif exp.clone_custom_opi == "full_op":
+                    op_mask_ov[bid] = (OP_INTENSIFY_FULL_ENH, OP_INTENSIFY_BIT)
+                if exp.clone_custom_ai_donor in db.raw_opponent_ai_blocks:
+                    ai_ov[bid] = db.raw_opponent_ai_blocks[exp.clone_custom_ai_donor]
 
     for bid_s, oov in project.opponent_ac_overrides.items():
         bid = int(bid_s)
