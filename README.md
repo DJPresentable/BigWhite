@@ -2,7 +2,7 @@
   <img src="assets/bigwhite.png" alt="BigWhite Pixel Icon" width="76" align="left" style="margin-right: 14px;" />
 </p>
 
-# BigWhite — *Silent Line: Armored Core* Editor, Difficulty Engine & Randomizer
+# BigWhite (`v4.3.0`) — *Silent Line: Armored Core* Editor, Difficulty Engine & Randomizer
 
 <br clear="left"/>
 
@@ -19,6 +19,7 @@
 2. **Pick your own clean USA *Silent Line: Armored Core* ISO** (`SLUS-20644`) using **Browse ISO** at the top. *(Your original ISO is never modified — BigWhite always writes a separate copy.)*
 3. **Pick a preset, tweak difficulty or parts, and click `Build ISO`** — load the generated `.iso` into **PCSX2** or PS2 hardware and play!
 
+- **Live Hover Tooltips & Bottom Help Bar:** Hovering over any dropdown, slider, checkbox, or button in the Web Studio displays an instant description floating tooltip plus a persistent explanation bar at the bottom of the window.
 - **Automatic Updates:** `BigWhite.exe` automatically checks GitHub Releases on startup and installs newer versions seamlessly (pass `--no-update-check` to skip).
 - **PCSX2 Save Safety:** Patched ISOs automatically use disc ID `ACSL_RND.01` and volume label `BIGWHITE_<SEED>`, keeping memory-card saves and PCSX2 game settings separate from vanilla *Silent Line*.
 
@@ -37,15 +38,21 @@ Want your friends or Discord lobby to race the **exact same randomizer seed, dif
 
 ## What You Can Edit & Randomize
 
-BigWhite works either as a **Pure Editor** (on top of vanilla *Silent Line*), a **Full Randomizer**, or **Both Together** across 7 Studio Tabs:
+BigWhite works either as a **Pure Editor** (on top of vanilla *Silent Line*), a **Full Randomizer**, or **Both Together** across **8 Studio Tabs**:
 
-1. **Randomizer & Presets:** 8 curated presets (`standard`, `discord_gauntlet`, `for_answer_turbo`, `musical_chairs`, `bullet_hell`, `balanced_chaos`, `full_chaos`, `mystery_hunt`), shop curves (`open` / `balanced` / `vanilla`), unlock modes & thresholds, part stats/ballistics/physics chaos, in-game stat tags, Arena rank shuffling, Seed Hunter, and Tournament Seed Packs.
+1. **Randomizer & Presets:** 9 curated Mode Presets (`custom`, `classic_wild`, **`rags_to_raven`**, `for_answer_turbo`, `souls_survival`, `musical_chairs`, `mecha_god_sandbox`, `discord_gauntlet`, `mystery_chaos`) — including the new **`rags_to_raven`** preset (Poverty economy, random AC paint, `OP-INTENSIFY` hidden only, shuffled Arena ranks & ACs, Mission ACs, fast unlocks, balanced shop curve, vanilla enemy paint) — plus shop curves (`open` / `balanced` / `vanilla`), unlock modes & thresholds, part stats/ballistics/physics chaos, in-game stat tags, Arena rank shuffling, Seed Hunter, and Tournament Seed Packs.
 2. **Difficulty & Enemies:** 5 presets (`story`, `standard`, `veteran`, `nightmare`, `custom`) + 8 live multipliers (**Player AP**, **Defenses**, **Weapon Damage**, **Ammo Cap**, **Ammo Cost**, **Mission Pay**, **Arena Prizes**, **Shop Prices**) plus **Enemy AC `OP-INTENSIFY` & AI Brain** overrides (`vanilla`, `none`, `all_opi`, `all_full_op`; `vanilla`, `shuffle_ai`, `rookie_ai`, `ace_ai`).
 3. **Parts Editor (428 Playable Parts):** Visual inspector/editor for every Head, Core, Arms, Legs, Booster, FCS, Generator, Radiator, Inside, Extension, Weapon, and Optional Part — **including automatic Live Combat Weapon BND mirroring (`BND 45600 / 46600 / 47000 / 47300 / 48000`)** so weapon damage/ammo/range edits work inside actual missions and arena fights, not just the garage UI!
 4. **Starter AC & Paint:** 14-slot loadout editor with live Leg Load / Core Load / EN Surplus legality meters, 80-byte RGB AC Paint picker + palette presets, and Starting Garage Stash builder (up to 12 bonus parts or starting `OP-INTENSIFY`).
 5. **Arena & Opponents:** Edit all **41 Arena Ladder ranks** (Pilot Name, AC Name, Prize Money, Bio) and all **84 Opponent ACs** (53 Arena/EX + 31 Mission enemy ACs: 14-slot loadouts, Optional/OP-I bitmasks, and 5,120-byte AI swaps).
 6. **Missions & Progression:** Edit base payouts for all **34 Missions (`BND 2000`)**, visually reassign all **27 `ID=3030` Unlocks** (and `SHOP` vs `REWARD` mode, with dynamic `BND 3009` mail generation), **67 Hidden/Performance Parts**, and inspect Shop Tiers.
 7. **Build & Export:** One-click ISO patcher with interactive dark-mode HTML Progress Tracker (`_spoiler.html`), spoiler text log (`_spoiler.txt`), Race Mode (`_race.txt`), and optional `.bwmod` file export/import.
+8. **`⚠ Experimental Lab` (Opt-In — Gated Behind Master Safety Lock):** Completely separate, warning-wrapped lab for direct binary/engine mods (nothing applies unless explicitly unlocked):
+   - **Live `SLUS_206.44` `.data` & `.rodata` Physics / Combat Floats:** Player Damage Taken (including hits from Big Whites, MTs & bosses), VS/Opponent Damage Rate, Heat Buildup, Turn Speed, Boost/Flight Speed, EN Recharge, Booster EN Drain, Knockback Force, Gravity & Fall Speed, Jump Impulse, Laser Blade Lunge Distance, Overboost Speed & Accel, Flare Chaos, AI Missile Avoidance, Weapon Breaking (`wepdst_cons`), and No Overweight Move/Boost/Blade Penalty.
+   - **Enemy AI Brain Mutators (`ai_chaos_mode`):** `psycho_1f`, `rushdown_blade`, `coward_kite`, `lobotomy_drunk`, and `franken_ai` applied across all 84 opponent ACs (`53` Arena/EX + `31` Mission ACs) **plus** all 75 standalone AI BNDs (`5500..5655`).
+   - **Clone Army (`clone_army_mode`):** Replace all 84 Arena/EX/Mission opponents with clones of your Starter AC (`player_clones`) or Arena Rank #1 Champion `BND 4350` (`champion_clones`).
+   - **Heaven or Hell & Mission Bonus Scaling:** One-hit-KO `80.0` global damage rates (`heaven_or_hell`), plus `mission_bonus_mult` scaling all 81 non-zero `i32` bonus/penalty amounts across `BND 2200..2252` while preserving Shift-JIS label strings.
+   - **Sandbox Chaos Switches:** Zero-Weight / 32,000 EN Sandbox, 4× Rapid-Fire Reload Cut (OTH + Live Combat BNDs), Cross-Pool 84-AC Chaos, and Illegal Starter Bypass.
 
 ---
 
@@ -78,9 +85,9 @@ python tests/test_randomizer.py
 ### Building `BigWhite.exe` Locally & Releasing on GitHub
 ```bash
 pip install pyinstaller
-pyinstaller --noconfirm --clean --onefile --windowed --name BigWhite main.py
+pyinstaller --noconfirm --clean --onefile --windowed --icon assets/bigwhite.ico --name BigWhite main.py
 ```
-Pushing any version tag (for example `git tag v4.0.0 && git push origin v4.0.0`) automatically triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and attach `BigWhite.exe` to a new GitHub Release.
+Pushing any version tag (for example `git tag v4.3.0 && git push origin v4.3.0`) automatically triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and attach `BigWhite.exe` to a new GitHub Release.
 
 ---
 
