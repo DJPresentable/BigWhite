@@ -56,6 +56,7 @@ def encode_project_code(project: "ModProject") -> str:
     from .difficulty import DifficultyConfig
     from .experimental import ExperimentalConfig
     from .logic import RandomizerConfig
+    from .non_ac_enemies import NonAcGlobalConfig
 
     def_r = asdict(RandomizerConfig())
     cur_r = asdict(project.randomizer)
@@ -100,6 +101,14 @@ def encode_project_code(project: "ModProject") -> str:
     if project.opponent_ac_overrides:
         compact["oa"] = project.opponent_ac_overrides
 
+    def_ng = asdict(NonAcGlobalConfig())
+    cur_ng = asdict(project.non_ac_global)
+    ng_diff = {k: v for k, v in cur_ng.items() if v != def_ng.get(k)}
+    if ng_diff:
+        compact["ng"] = ng_diff
+    if project.non_ac_overrides:
+        compact["ne"] = project.non_ac_overrides
+
     payload = json.dumps(compact, separators=(",", ":"), sort_keys=True).encode("utf-8")
     compressed = zlib.compress(payload, level=9)
     b64 = base64.urlsafe_b64encode(compressed).decode("ascii").rstrip("=")
@@ -111,6 +120,7 @@ def decode_project_code(code: str) -> "ModProject":
     from .difficulty import DifficultyConfig, validate_difficulty_config
     from .experimental import ExperimentalConfig, validate_experimental_config
     from .logic import RandomizerConfig
+    from .non_ac_enemies import NonAcGlobalConfig, validate_non_ac_global_config
     from .project import ModProject
 
     text = (code or "").strip()
@@ -138,11 +148,19 @@ def decode_project_code(code: str) -> "ModProject":
             ExperimentalConfig(**{k: v for k, v in e_raw.items() if k in valid_e})
         )
 
+        ng_raw = data.get("ng") or {}
+        valid_ng = set(NonAcGlobalConfig.__dataclass_fields__.keys())
+        ngcfg = validate_non_ac_global_config(
+            NonAcGlobalConfig(**{k: v for k, v in ng_raw.items() if k in valid_ng})
+        )
+
         return ModProject(
             randomize_enabled=bool(data.get("m", True)),
             randomizer=rcfg,
             difficulty=dcfg,
             experimental=ecfg,
+            non_ac_global=ngcfg,
+            non_ac_overrides=dict(data.get("ne") or {}),
             part_edits=dict(data.get("pe") or {}),
             starter_ac_slots=list(data["sa"]) if data.get("sa") else None,
             starter_paint_hex=data.get("sp"),

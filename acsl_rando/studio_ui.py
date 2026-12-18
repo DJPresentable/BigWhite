@@ -175,7 +175,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
 <body>
 <header class="topbar">
   <div class="bar-group">
-    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill" onclick="checkUpdatesNow()" style="cursor:pointer;">v4.5.0</span></div>
+    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill" onclick="checkUpdatesNow()" style="cursor:pointer;">v4.6.0</span></div>
     <select id="engineModeSel" onchange="toggleRandomizeMode()">
       <option value="1">Mode: Randomizer + Editor</option>
       <option value="0">Mode: Pure Editor (Vanilla Base)</option>
@@ -199,9 +199,10 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
   <button class="tab-btn" data-tab="parts" onclick="goTab('parts')">3. Parts Editor (428)</button>
   <button class="tab-btn" data-tab="starter" onclick="goTab('starter')">4. Starter AC &amp; Paint</button>
   <button class="tab-btn" data-tab="arena" onclick="goTab('arena')">5. Arena &amp; Opponents</button>
-  <button class="tab-btn" data-tab="prog" onclick="goTab('prog')">6. Missions &amp; Progression</button>
-  <button class="tab-btn" data-tab="build" onclick="goTab('build')">7. Build &amp; Export</button>
-  <button class="tab-btn tab-exp" id="tabBtnExp" data-tab="exp" onclick="goTab('exp')">&#9888; 8. Experimental Lab</button>
+  <button class="tab-btn" data-tab="nonac" onclick="goTab('nonac')">6. Non-AC Enemies</button>
+  <button class="tab-btn" data-tab="prog" onclick="goTab('prog')">7. Missions &amp; Progression</button>
+  <button class="tab-btn" data-tab="build" onclick="goTab('build')">8. Build &amp; Export</button>
+  <button class="tab-btn tab-exp" id="tabBtnExp" data-tab="exp" onclick="goTab('exp')">&#9888; 9. Experimental Lab</button>
 </nav>
 
 <main class="main">
@@ -437,7 +438,140 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
     </div>
   </section>
 
-  <!-- TAB 6: MISSIONS & PROGRESSION -->
+  <!-- TAB 6: NON-AC ENEMIES (BIG WHITE, BOSSES & MTs) -->
+  <section class="tab-pane" id="tab-nonac">
+    <div class="card">
+      <h3>Non-AC Enemy Defense Formula &amp; Editor Guide <span class="pill" id="nonAcModPill">0 Modified</span></h3>
+      <div style="background:#0c111b;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px;">
+        <div style="margin-bottom:6px;">
+          <b>Exact Damage Taken Formula (<code>SLUS_206.44 @ 0x16D098</code>):</b>
+          <code>Final Damage = floor(Base Damage &times; (8 &minus; def) / 8) + 1</code> &mdash; clamped to <b>&minus;8 .. +7</b>.
+        </div>
+        <div class="bar-group" style="gap:6px;">
+          <span class="pill pill-bad">+7 = 12.5% dmg (87.5% Resist)</span>
+          <span class="pill pill-warn">+5 = 37.5% dmg (62.5% Resist)</span>
+          <span class="pill pill-warn">+3 = 62.5% dmg [Vanilla Big White]</span>
+          <span class="pill">0 = 100% (Neutral)</span>
+          <span class="pill pill-good">-4 = 150% dmg (+50% Weak)</span>
+          <span class="pill pill-good">-8 = 200% dmg (2&times; Weakness)</span>
+        </div>
+      </div>
+      <div class="grid3">
+        <div class="step-box">
+          <b>Hull, Defenses &amp; Effective AP</b>
+          <div class="sub"><b>AP</b> (<code>1..65535</code>), <b>Shell Def</b>, <b>Energy Def</b>, and <b>Special/Directional Def</b> (<code>-8..+7</code>) in <code>BND 10 sub[0]</code>. Positive values tank hits (+7 = 8&times; effective AP); negative values multiply incoming damage (down to &minus;8 = 0.5&times; effective AP).</div>
+        </div>
+        <div class="step-box">
+          <b>Enemy Weapons (<code>BND 10 sub[1]</code>)</b>
+          <div class="sub">Every unit reads up to 2 weapon slots (<b>W1 &amp; W2</b>) by weapon bank ID: Damage, Heat, Ammo, <b>Reload Frames</b> (lower = faster fire rate!), Projectile Velocity &amp; Range. Units that share a weapon bank show peers automatically.</div>
+        </div>
+        <div class="step-box">
+          <b>Mobility, Hitbox &amp; Protected Objects</b>
+          <div class="sub">Tune forward/strafe/vertical speeds, turn speed (rad/frame), and hitbox radius/height. Invincible/scripted mission objects (<code>60,000 AP / +100 def</code> or <code>1 AP</code> triggers) are auto-excluded from global tuning and hidden by default.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h3>Big White (#46 Massive MT I-C003-IN) Quick-Tuner <span class="pill pill-warn" id="bwStatsPill">AP 18,800 | +3/+3</span></h3>
+        <div class="sub" id="bwLiveSummary" style="margin-bottom:10px;">Load an ISO to tune Big White directly.</div>
+        <div class="form-grid">
+          <div class="field">
+            <label>Big White Energy Def</label>
+            <select id="na_bw_en_def" onchange="pushNonAcGlobalPatch()">
+              <option value="">(Follow Global / Vanilla +3)</option>
+              <option value="-8">-8 (200% Dmg - Melts to EN)</option>
+              <option value="-6">-6 (175% Dmg - Very Weak)</option>
+              <option value="-4">-4 (150% Dmg - Weak)</option>
+              <option value="-2">-2 (125% Dmg)</option>
+              <option value="0">0 (100% - Neutral)</option>
+              <option value="1">+1 (87.5% Dmg)</option>
+              <option value="2">+2 (75.0% Dmg)</option>
+              <option value="3">+3 (62.5% Dmg - Vanilla)</option>
+              <option value="5">+5 (37.5% Dmg - Heavy)</option>
+              <option value="7">+7 (12.5% Dmg - Energy Wall)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Big White Shell Def</label>
+            <select id="na_bw_shell_def" onchange="pushNonAcGlobalPatch()">
+              <option value="">(Follow Global / Vanilla +3)</option>
+              <option value="-8">-8 (200% Dmg - Fragile)</option>
+              <option value="-6">-6 (175% Dmg)</option>
+              <option value="-4">-4 (150% Dmg)</option>
+              <option value="-2">-2 (125% Dmg)</option>
+              <option value="0">0 (100% - Neutral)</option>
+              <option value="1">+1 (87.5% Dmg)</option>
+              <option value="2">+2 (75.0% Dmg)</option>
+              <option value="3">+3 (62.5% Dmg - Vanilla)</option>
+              <option value="5">+5 (37.5% Dmg)</option>
+              <option value="7">+7 (12.5% Dmg - Shell Wall)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Big White AP Multiplier</label>
+            <input type="number" id="na_bw_ap_mult" min="0.1" max="3.5" step="0.1" value="1.0" onchange="pushNonAcGlobalPatch()" />
+          </div>
+        </div>
+        <div class="bar-group" style="margin-top:10px;">
+          <button id="btnBwVanilla" onclick="applyBigWhitePreset(null,null,1.0)">Vanilla (+3/+3)</button>
+          <button id="btnBwEnWall" onclick="applyBigWhitePreset(7,null,1.0)">Energy Wall (EN +7)</button>
+          <button id="btnBwEnWeak" onclick="applyBigWhitePreset(-6,null,1.0)">Energy Weak (EN -6)</button>
+          <button id="btnBwGlass" onclick="applyBigWhitePreset(-4,-4,0.5)">Glass (0.5x AP, -4/-4)</button>
+          <button id="btnBwRaid" class="danger" onclick="applyBigWhitePreset(6,5,2.0)">Raid Boss (2x AP, +5/+6)</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Global Non-AC Combat Scaling <span class="sub">Skips Protected Scripted Objects</span></h3>
+        <div id="nonAcSlidersWrap"></div>
+        <div class="checks" style="margin-top:8px;">
+          <label><input type="checkbox" id="na_randomize_defenses" onchange="pushNonAcGlobalPatch()" /> Randomize Non-AC Defenses (Seeded -6..+6 per enemy type)</label>
+        </div>
+        <div class="bar-group" style="margin-top:10px;">
+          <button id="btnApplyNonAcGlobal" class="primary" onclick="pushNonAcGlobalPatch()">Apply Global Non-AC Scaling</button>
+          <button id="btnResetNonAc" class="danger" onclick="resetEdits('non_ac')">Reset All Non-AC Edits</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="split-main">
+      <div class="card">
+        <h3>All Non-AC Enemies (<code>BND 10</code>) <span class="sub" id="nonAcCountLbl">0 shown</span></h3>
+        <div class="bar-group" style="margin-bottom:8px;">
+          <input type="search" id="nonAcSearchInp" placeholder="Search enemy name, #ID, or mission..." style="flex:1;min-width:180px;" oninput="renderNonAcTable()" />
+          <select id="nonAcCatFilter" onchange="renderNonAcTable()">
+            <option value="all_combat">All Active Combat Units</option>
+            <option value="boss">Bosses &amp; Massive Units</option>
+            <option value="heavy_mt">Heavy MTs</option>
+            <option value="mt">Standard MTs</option>
+            <option value="aerial">Aerial / Drones / Choppers</option>
+            <option value="turret">Turrets &amp; Batteries</option>
+            <option value="modified">Modified Only</option>
+            <option value="all">Everything (incl. Hidden)</option>
+          </select>
+        </div>
+        <div class="checks" style="margin:0 0 8px 0;">
+          <label><input type="checkbox" id="nonAcShowProtected" onchange="renderNonAcTable()" /> Show Protected / Scripted Objects (60k AP / Invincible)</label>
+          <label><input type="checkbox" id="nonAcShowUnused" onchange="renderNonAcTable()" /> Show Unused Table Slots</label>
+        </div>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>ID</th><th>Enemy &amp; Missions</th><th>AP</th><th>Shell Def</th><th>Energy Def</th><th>W1 / W2 Dmg</th></tr></thead>
+            <tbody id="nonAcTblBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Non-AC Enemy Inspector <button id="btnResetSelNonAc" class="danger" onclick="resetSelectedNonAc()">Reset Enemy</button></h3>
+        <div id="nonAcInspectorBody" class="sub">Select Big White (#46), any boss, or any MT on the left to inspect and edit all stats.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 7: MISSIONS & PROGRESSION -->
   <section class="tab-pane" id="tab-prog">
     <div class="grid2">
       <div class="card">
@@ -471,7 +605,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
     </div>
   </section>
 
-  <!-- TAB 7: BUILD & EXPORT -->
+  <!-- TAB 8: BUILD & EXPORT -->
   <section class="tab-pane" id="tab-build">
     <div class="danger-banner" id="buildExpWarnBanner" style="display:none;padding:10px 14px;">
       <span><b>&#9888; EXPERIMENTAL LAB ARMED:</b> This build modifies live <code>SLUS_206.44</code> engine floats / sandbox cheats. Use a separate PCSX2 memory card slot and test carefully!</span>
@@ -503,7 +637,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
     </div>
   </section>
 
-  <!-- TAB 8: EXPERIMENTAL LAB -->
+  <!-- TAB 9: EXPERIMENTAL LAB -->
   <section class="tab-pane" id="tab-exp">
     <div class="danger-banner">
       <h3>&#9888; WARNING: EXPERIMENTAL ENGINE &amp; SANDBOX FEATURES &mdash; USE AT YOUR OWN RISK</h3>
@@ -624,6 +758,7 @@ let ST = null;
 let selPartKey = null;
 let selArenaRank = 0;
 let selOppBid = null;
+let selNonAcIdx = 46;
 let buildPollTimer = null;
 
 function saveAutoSave() {
@@ -798,6 +933,7 @@ function renderAll() {
   renderArenaLadder();
   renderOpponentsTable();
   renderOppInspector();
+  renderNonAcTab();
   renderMissionsTab();
   renderProgressionEditor();
 }
@@ -1467,6 +1603,257 @@ async function saveOpponent(bid, m0, m1) {
   toast('Saved Opponent BND ' + bid);
 }
 
+// Non-AC Enemy Editor tab
+const NONAC_SLIDER_TIPS = {
+  ap_mult: 'Scales Armor Points (AP) across all active non-protected MTs, bosses, helicopters, and turrets (0.1x to 5.0x).',
+  shell_def_shift: 'Shifts Shell Defense across all active non-protected enemies (-15 to +15, clamped -8..+7). Positive = tankier vs kinetic weapons.',
+  en_def_shift: 'Shifts Energy Defense across all active non-protected enemies (-15 to +15, clamped -8..+7). Negative = vulnerable to lasers/plasma.',
+  wpn_dmg_mult: 'Scales Weapon 1 & Weapon 2 damage in BND 10 sub[1] across active non-protected enemies (0.1x to 5.0x).',
+  speed_mult: 'Scales turn speed, forward/strafe acceleration, and max movement/vertical speeds across active non-protected enemies (0.25x to 3.0x).',
+};
+function _nonAcDefPct(d) {
+  const clamped = Math.max(-8, Math.min(7, parseInt(d || 0, 10)));
+  return Math.round(((8 - clamped) / 8) * 1000) / 10;
+}
+function _nonAcEffAp(ap, d) {
+  const clamped = Math.max(-8, Math.min(7, parseInt(d || 0, 10)));
+  return Math.round((ap * 8) / (8 - clamped));
+}
+function _defBadge(d) {
+  const pct = _nonAcDefPct(d);
+  const sign = d > 0 ? '+' : '';
+  const cls = d >= 4 ? 'pill-bad' : (d >= 1 ? 'pill-warn' : (d <= -1 ? 'pill-good' : ''));
+  return `<span class="pill ${cls}">${sign}${d} (${pct}%)</span>`;
+}
+function renderNonAcTab() {
+  const ng = (ST && ST.project && ST.project.non_ac_global) || {};
+  const list = (ST && ST.non_ac_enemies) || [];
+  const modCount = (ST && ST.compiled && ST.non_ac_edit_count) || (ST && ST.non_ac_edit_count) || list.filter(e => e.modified).length;
+  const modPill = document.getElementById('nonAcModPill');
+  if (modPill) {
+    modPill.textContent = modCount + ' Modified';
+    modPill.className = 'pill ' + (modCount > 0 ? 'pill-warn' : '');
+  }
+
+  const bw = list.find(e => e.index === 46);
+  const bwPill = document.getElementById('bwStatsPill');
+  const bwSum = document.getElementById('bwLiveSummary');
+  if (bw && bwPill && bwSum) {
+    const sSign = bw.shell_def > 0 ? '+' : '';
+    const eSign = bw.en_def > 0 ? '+' : '';
+    bwPill.textContent = `AP ${bw.ap.toLocaleString()} | SH ${sSign}${bw.shell_def} / EN ${eSign}${bw.en_def}`;
+    const effEnAp = _nonAcEffAp(bw.ap, bw.en_def).toLocaleString();
+    const effShAp = _nonAcEffAp(bw.ap, bw.shell_def).toLocaleString();
+    bwSum.innerHTML = `<b>Active Big White:</b> AP <b>${bw.ap.toLocaleString()}</b> &bull; vs Energy: <b>${bw.en_dmg_pct}% dmg</b> (~${effEnAp} eff. AP) &bull; vs Shell: <b>${bw.shell_dmg_pct}% dmg</b> (~${effShAp} eff. AP)<br><span class="sub">Spawns: ${esc(bw.missions.join(', '))}</span>`;
+  } else if (bwPill && bwSum) {
+    bwPill.textContent = 'No ISO';
+    bwSum.textContent = 'Load an ISO to inspect and tune Big White (#46).';
+  }
+
+  const bwEnEl = document.getElementById('na_bw_en_def');
+  if (bwEnEl) bwEnEl.value = (ng.big_white_en_def === null || ng.big_white_en_def === undefined) ? '' : String(ng.big_white_en_def);
+  const bwShEl = document.getElementById('na_bw_shell_def');
+  if (bwShEl) bwShEl.value = (ng.big_white_shell_def === null || ng.big_white_shell_def === undefined) ? '' : String(ng.big_white_shell_def);
+  const bwApEl = document.getElementById('na_bw_ap_mult');
+  if (bwApEl) bwApEl.value = ng.big_white_ap_mult !== undefined ? ng.big_white_ap_mult : 1.0;
+  const rndEl = document.getElementById('na_randomize_defenses');
+  if (rndEl) rndEl.checked = !!ng.randomize_defenses;
+
+  const sliders = [
+    ['ap_mult', 'Global Enemy AP Mult', 0.1, 5.0, 0.1],
+    ['en_def_shift', 'Global Energy Def Shift', -8, 8, 1],
+    ['shell_def_shift', 'Global Shell Def Shift', -8, 8, 1],
+    ['wpn_dmg_mult', 'Global Weapon Dmg Mult', 0.1, 5.0, 0.1],
+    ['speed_mult', 'Global Mobility / Speed', 0.25, 3.0, 0.05],
+  ];
+  const sw = document.getElementById('nonAcSlidersWrap');
+  if (sw) {
+    sw.innerHTML = sliders.map(([k, lbl, mn, mx, st]) => {
+      const val = ng[k] !== undefined ? ng[k] : (k.includes('shift') ? 0 : 1.0);
+      return `<div class="slider-row" data-tip="${esc(NONAC_SLIDER_TIPS[k] || '')}">
+        <label>${esc(lbl)}</label>
+        <input type="range" id="nas_${k}" min="${mn}" max="${mx}" step="${st}" value="${val}" oninput="document.getElementById('nav_${k}').value=this.value" />
+        <input type="number" id="nav_${k}" min="${mn}" max="${mx}" step="${st}" value="${val}" onchange="document.getElementById('nas_${k}').value=this.value" />
+      </div>`;
+    }).join('');
+  }
+
+  renderNonAcTable();
+  renderNonAcInspector();
+}
+async function pushNonAcGlobalPatch() {
+  const bwEnRaw = document.getElementById('na_bw_en_def').value;
+  const bwShRaw = document.getElementById('na_bw_shell_def').value;
+  const patch = {
+    ap_mult: parseFloat(document.getElementById('nav_ap_mult')?.value || '1.0'),
+    en_def_shift: parseInt(document.getElementById('nav_en_def_shift')?.value || '0', 10),
+    shell_def_shift: parseInt(document.getElementById('nav_shell_def_shift')?.value || '0', 10),
+    wpn_dmg_mult: parseFloat(document.getElementById('nav_wpn_dmg_mult')?.value || '1.0'),
+    speed_mult: parseFloat(document.getElementById('nav_speed_mult')?.value || '1.0'),
+    randomize_defenses: !!document.getElementById('na_randomize_defenses')?.checked,
+    big_white_en_def: bwEnRaw === '' ? null : parseInt(bwEnRaw, 10),
+    big_white_shell_def: bwShRaw === '' ? null : parseInt(bwShRaw, 10),
+    big_white_ap_mult: parseFloat(document.getElementById('na_bw_ap_mult')?.value || '1.0'),
+  };
+  await pushProjectPatch({non_ac_global: patch});
+  toast('Updated Non-AC global & Big White settings');
+}
+async function applyBigWhitePreset(enDef, shellDef, apMult) {
+  await pushProjectPatch({non_ac_global: {
+    big_white_en_def: enDef,
+    big_white_shell_def: shellDef,
+    big_white_ap_mult: apMult,
+  }});
+  toast('Applied Big White preset!');
+}
+function renderNonAcTable() {
+  const tbody = document.getElementById('nonAcTblBody');
+  const cntLbl = document.getElementById('nonAcCountLbl');
+  if (!tbody || !ST) return;
+  const list = ST.non_ac_enemies || [];
+  const q = (document.getElementById('nonAcSearchInp')?.value || '').trim().toLowerCase();
+  const cat = document.getElementById('nonAcCatFilter')?.value || 'all_combat';
+  const showProt = !!document.getElementById('nonAcShowProtected')?.checked;
+  const showUnused = !!document.getElementById('nonAcShowUnused')?.checked;
+
+  const filtered = list.filter(e => {
+    if (!showProt && e.protected && cat !== 'all') return false;
+    if (!showUnused && e.total_spawns === 0 && cat !== 'all') return false;
+    if (cat === 'all_combat' && (e.protected || e.total_spawns === 0)) return false;
+    else if (cat === 'modified' && !e.modified) return false;
+    else if (!['all_combat', 'modified', 'all'].includes(cat) && e.category !== cat) return false;
+    if (q) {
+      const hay = (e.index + ' ' + e.name + ' ' + e.category + ' ' + e.missions.join(' ')).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (cntLbl) cntLbl.textContent = filtered.length + ' shown / ' + list.length + ' total';
+  tbody.innerHTML = filtered.map(e => {
+    const modBadge = e.modified ? ' <span class="pill pill-warn">MOD</span>' : '';
+    const protBadge = e.protected ? ' <span class="pill pill-bad">SCRIPTED</span>' : '';
+    const mPreview = e.missions.length ? e.missions.slice(0, 2).join(', ') + (e.missions.length > 2 ? ` (+${e.missions.length - 2})` : '') : 'Unused';
+    const wSum = (e.w0_damage || e.w1_damage) ? `${e.w0_damage} (${e.w0_type.slice(0,2)}) / ${e.w1_damage} (${e.w1_type.slice(0,2)})` : '-';
+    return `<tr class="click-row ${selNonAcIdx===e.index?'sel-row':''}" onclick="selectNonAcEnemy(${e.index})">
+      <td>#${e.index}</td>
+      <td><b>${esc(e.name)}</b>${modBadge}${protBadge}<div class="sub">${esc(mPreview)}</div></td>
+      <td>${e.ap.toLocaleString()}</td>
+      <td>${_defBadge(e.shell_def)}</td>
+      <td>${_defBadge(e.en_def)}</td>
+      <td>${esc(wSum)}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="6" class="sub">No matching non-AC enemies (load ISO or adjust filters).</td></tr>';
+}
+function selectNonAcEnemy(idx) {
+  selNonAcIdx = idx;
+  renderNonAcTable();
+  renderNonAcInspector();
+}
+function _updateNonAcLiveDefPreview() {
+  const apEl = document.getElementById('ne_ap');
+  const sdEl = document.getElementById('ne_shell_def');
+  const edEl = document.getElementById('ne_en_def');
+  const box = document.getElementById('nonAcEffPreview');
+  if (!apEl || !sdEl || !edEl || !box) return;
+  const ap = parseInt(apEl.value || '1', 10);
+  const sd = Math.max(-8, Math.min(7, parseInt(sdEl.value || '0', 10)));
+  const ed = Math.max(-8, Math.min(7, parseInt(edEl.value || '0', 10)));
+  box.innerHTML = `<b>Live Damage Preview:</b> Shell takes <b>${_nonAcDefPct(sd)}%</b> (~${_nonAcEffAp(ap, sd).toLocaleString()} eff. AP) &bull; Energy takes <b>${_nonAcDefPct(ed)}%</b> (~${_nonAcEffAp(ap, ed).toLocaleString()} eff. AP)`;
+}
+function renderNonAcInspector() {
+  const wrap = document.getElementById('nonAcInspectorBody');
+  if (!wrap || !ST) return;
+  const list = ST.non_ac_enemies || [];
+  let e = list.find(x => x.index === selNonAcIdx);
+  if (!e && list.length) { e = list[0]; selNonAcIdx = e.index; }
+  if (!e) { wrap.innerHTML = '<span class="sub">Load an ISO to inspect non-AC enemies.</span>'; return; }
+
+  const v = e.vanilla || {};
+  const peerWarn = (e.shared_weapon_bank_peers && e.shared_weapon_bank_peers.length)
+    ? `<div style="background:#1c2512;border:1px solid #d2992266;border-radius:7px;padding:7px 10px;margin-bottom:10px;font-size:12px;"><b>Shared Weapon Bank #${e.weapon_bank_idx}:</b> Editing Weapon 1/2 here also updates peers: ${e.shared_weapon_bank_peers.map(p => '#' + p).join(', ')}.</div>`
+    : '';
+  const protWarn = e.protected
+    ? `<div class="danger-banner" style="padding:8px 10px;margin-bottom:10px;"><b>&#9888; Protected Scripted Object:</b> Vanilla triggers/invincible props (e.g. 60,000 AP / +100 def) are excluded from global tuning. Manual edits may break mission scripts!</div>`
+    : '';
+
+  const fld = (id, lbl, val, step, mn, mx, tip, vanVal) => {
+    const vanNote = (vanVal !== undefined && vanVal !== val) ? ` <span class="sub">(van: ${vanVal})</span>` : '';
+    return `<div class="field" data-tip="${esc(tip)}"><label>${esc(lbl)}${vanNote}</label><input type="number" id="ne_${id}" value="${val}" step="${step}" min="${mn}" max="${mx}" oninput="_updateNonAcLiveDefPreview()" /></div>`;
+  };
+
+  wrap.innerHTML = `
+    <div style="margin-bottom:8px;">
+      <b>#${e.index} &mdash; ${esc(e.name)}</b>
+      <span class="pill">${esc(e.category)}</span>
+      ${e.modified ? '<span class="pill pill-warn">MODIFIED</span>' : ''}
+      <div class="sub" style="margin-top:3px;">Behavior ID: ${e.behavior_id} &bull; Weapon Bank: ${e.weapon_bank_idx} &bull; Spawns (${e.total_spawns}): ${esc(e.missions.join(', ') || 'None')}</div>
+    </div>
+    ${protWarn}${peerWarn}
+    <div id="nonAcEffPreview" style="background:#0c111b;border:1px solid var(--border);border-radius:7px;padding:7px 10px;margin-bottom:10px;font-size:12.5px;"></div>
+    <h4 style="margin:6px 0;color:#fff;font-size:13px;">Hull &amp; Defenses</h4>
+    <div class="form-grid" style="margin-bottom:10px;">
+      ${fld('ap','Armor Points (AP)',e.ap,100,1,65535,'Enemy hit points (u16, 1..65535).',v.ap)}
+      ${fld('en_def','Energy Def (-8..+7)',e.en_def,1,-8,7,'Energy damage multiplier byte (-8=200% dmg, 0=100%, +3=62.5%, +7=12.5%).',v.en_def)}
+      ${fld('shell_def','Shell Def (-8..+7)',e.shell_def,1,-8,7,'Kinetic/Shell damage multiplier byte (-8=200% dmg, 0=100%, +7=12.5%).',v.shell_def)}
+      ${fld('special_def','Special/Armor Def (-8..+7)',e.special_def,1,-8,7,'Secondary defense multiplier used by special hit states/weakpoints (-8..+7).',v.special_def)}
+    </div>
+    <h4 style="margin:6px 0;color:#fff;font-size:13px;">Weapon 1 (${esc(e.w0_type)}) &amp; Weapon 2 (${esc(e.w1_type)})</h4>
+    <div class="grid2" style="margin-bottom:10px;gap:10px;">
+      <div style="background:#0c111b;border:1px solid var(--border);border-radius:8px;padding:8px;">
+        <div class="sub" style="margin-bottom:6px;"><b>Weapon 1</b> &bull; ${esc(e.w0_type)}</div>
+        <div class="form-grid">
+          ${fld('w0_damage','W1 Damage',e.w0_damage,10,0,65535,'Base damage per hit (u16).',v.w0_damage)}
+          ${fld('w0_heat','W1 Heat',e.w0_heat,5,0,65535,'Heat inflicted per hit (u16).')}
+          ${fld('w0_ammo','W1 Ammo',e.w0_ammo,1,0,65535,'Ammo count before weapon exhaustion/reload (u16).')}
+          ${fld('w0_reload','W1 Reload Frames',e.w0_reload,1,0,255,'Delay in frames between shots (0..255). Lower = faster fire rate!')}
+          ${fld('w0_velocity','W1 Velocity',e.w0_velocity,0.1,0,100,'Projectile speed (float).')}
+          ${fld('w0_range','W1 Range',e.w0_range,10,0,5000,'Weapon effective range (float).')}
+        </div>
+      </div>
+      <div style="background:#0c111b;border:1px solid var(--border);border-radius:8px;padding:8px;">
+        <div class="sub" style="margin-bottom:6px;"><b>Weapon 2</b> &bull; ${esc(e.w1_type)}</div>
+        <div class="form-grid">
+          ${fld('w1_damage','W2 Damage',e.w1_damage,10,0,65535,'Base damage per hit (u16).',v.w1_damage)}
+          ${fld('w1_heat','W2 Heat',e.w1_heat,5,0,65535,'Heat inflicted per hit (u16).')}
+          ${fld('w1_ammo','W2 Ammo',e.w1_ammo,1,0,65535,'Ammo count (u16).')}
+          ${fld('w1_reload','W2 Reload Frames',e.w1_reload,1,0,255,'Delay in frames between shots (0..255). Lower = faster fire rate!')}
+          ${fld('w1_velocity','W2 Velocity',e.w1_velocity,0.1,0,100,'Projectile speed (float).')}
+          ${fld('w1_range','W2 Range',e.w1_range,10,0,5000,'Weapon effective range (float).')}
+        </div>
+      </div>
+    </div>
+    <h4 style="margin:6px 0;color:#fff;font-size:13px;">Mobility &amp; Hitbox</h4>
+    <div class="form-grid">
+      ${fld('max_fwd_speed','Max Forward Speed',e.max_fwd_speed,0.05,0,10,'Top ground/hover forward speed (float).',v.max_fwd_speed)}
+      ${fld('fwd_accel','Forward Accel',e.fwd_accel,0.05,0,5,'Forward acceleration rate (float).')}
+      ${fld('max_strafe_speed','Max Strafe / Air Speed',e.max_strafe_speed,0.05,0,10,'Top strafe / aerial cruising speed (float).',v.max_strafe_speed)}
+      ${fld('strafe_accel','Strafe Accel',e.strafe_accel,0.05,0,5,'Strafe acceleration rate (float).')}
+      ${fld('max_vert_speed','Max Vertical Speed',e.max_vert_speed,0.05,0,10,'Vertical climb/hover speed cap (float).')}
+      ${fld('turn_speed','Turn Speed',e.turn_speed,0.002,0,0.5,'Rotation speed in radians/frame (float).')}
+      ${fld('hitbox_radius','Hitbox Radius',e.hitbox_radius,0.5,0,100,'Collision sphere radius (float).')}
+      ${fld('hitbox_height','Hitbox Height',e.hitbox_height,0.5,0,100,'Collision height (float).')}
+    </div>
+    <div class="bar-group" style="margin-top:12px;">
+      <button class="primary" onclick="saveNonAcInspector(${e.index})">Save Enemy #${e.index}</button>
+    </div>`;
+  _updateNonAcLiveDefPreview();
+}
+async function saveNonAcInspector(idx) {
+  const ed = {};
+  document.querySelectorAll('[id^="ne_"]').forEach(el => {
+    const fk = el.id.slice(3);
+    ed[fk] = (el.step && el.step.includes('.')) ? parseFloat(el.value || '0') : parseInt(el.value || '0', 10);
+  });
+  await pushProjectPatch({non_ac_overrides: {[String(idx)]: ed}});
+  toast('Saved Enemy #' + idx + ' edits!');
+}
+async function resetSelectedNonAc() {
+  if (selNonAcIdx === null || selNonAcIdx === undefined) return;
+  await pushProjectPatch({clear_non_ac_enemy: selNonAcIdx});
+  toast('Cleared manual overrides for Enemy #' + selNonAcIdx);
+}
+
 // Missions & Progression tab
 function renderMissionsTab() {
   document.getElementById('missionsBody').innerHTML = ST.missions.map(m =>
@@ -1566,7 +1953,7 @@ const TIP_MAP = {
   btnResetAll: 'Clear all manual part, starter, difficulty, mission, and opponent overrides back to default (also clears browser auto-save).',
   btnToggleInlineHelp: 'Show or hide inline help descriptions directly underneath every option, slider, and checkbox (no hovering needed!).',
   btnOpenGuide: 'Open the full searchable Option & Preset Guide modal listing every mode preset, randomizer rule, difficulty slider, and Experimental Lab setting.',
-  btnGoBuild: 'Jump straight to Tab 7 (Build & Export) to write your patched ISO and trackers.',
+  btnGoBuild: 'Jump straight to Tab 8 (Build & Export) to write your patched ISO and trackers.',
   seedInp: 'Any text or hex seed. Identical Seed + settings produce the exact same randomized ISO.',
   btnNewSeed: 'Roll a fresh random 8-character hex seed.',
   modePresetSel: 'Curated one-click game modes (e.g. Rags to Raven, Discord Gauntlet, For Answer Turbo, Musical Chairs). Select one to preview, then click Apply Mode Preset.',
@@ -1643,6 +2030,21 @@ const TIP_MAP = {
   exp_rapid_fire_weapons: 'CHAOS: Cuts reload frames to 1/4 across BOTH Garage OTH and Live Combat Weapon BNDs (affects enemy ACs too!).',
   exp_cross_pool_ac_shuffle: 'WARNING: Shuffles ALL 84 Arena/EX + Mission AC builds in one combined pool — Arena bosses can appear in early missions and vice versa (softlock risk!).',
   exp_allow_illegal_starter: 'Bypasses overweight / EN-deficit legality checks when exporting custom starters. Combined with No Overweight or Sandbox cheats.',
+  na_bw_en_def: 'Directly override Big White (#46 I-C003-IN) Energy Defense (-8=200% dmg, 0=100%, +3=Vanilla 62.5%, +7=12.5% Energy Wall). Uses SLUS_206.44 formula floor(dmg*(8-d)/8)+1.',
+  na_bw_shell_def: 'Directly override Big White (#46 I-C003-IN) Shell/Kinetic Defense (-8=200% dmg, +3=Vanilla 62.5%, +7=12.5% Shell Wall).',
+  na_bw_ap_mult: 'Multiply Big White (#46) base AP (18,800) by 0.1x to 3.5x (e.g., 0.5x = 9,400 AP, 2.0x = 37,600 AP).',
+  btnBwVanilla: 'Reset Big White (#46) quick-tuner overrides back to vanilla/global (18,800 AP, +3 Shell Def, +3 Energy Def).',
+  btnBwEnWall: 'Set Big White Energy Defense to +7 (12.5% damage taken = 87.5% Energy Resistance wall!).',
+  btnBwEnWeak: 'Set Big White Energy Defense to -6 (175% damage taken from laser rifles, plasma cannons, and blades).',
+  btnBwGlass: 'Set Big White to 0.5x AP (9,400) and -4/-4 defenses (150% damage taken from all weapons).',
+  btnBwRaid: 'Set Big White to 2.0x AP (37,600), +5 Shell Def (37.5%), and +6 Energy Def (25.0% dmg) for an endurance boss fight!',
+  na_randomize_defenses: 'Seed-deterministically rolls Shell Defense and Energy Defense (-6 to +6) across every active non-protected MT, chopper, turret, and boss.',
+  btnApplyNonAcGlobal: 'Apply Global Non-AC AP, Energy/Shell Defense shifts, Weapon Damage, Mobility, and Big White quick-tuner settings.',
+  btnResetNonAc: 'Clear ALL Non-AC global multipliers, Big White quick-tuner settings, and individual enemy overrides.',
+  btnResetSelNonAc: 'Clear manual overrides for the currently selected Non-AC enemy (global scaling will still apply if active).',
+  nonAcCatFilter: 'Filter Non-AC enemies by combat role (Bosses, Heavy MTs, Standard MTs, Aerial/Drones, Turrets) or show only modified units.',
+  nonAcShowProtected: 'Show protected scripted mission objects/triggers (e.g. 60,000 AP / +100 def walls & 1 AP objectives). Always skipped by global tuning.',
+  nonAcShowUnused: 'Show unused slots in the 128-entry BND 10 sub[0] table that never spawn in missions M01..M40.',
 };
 
 function applyStaticTips() {
@@ -1771,11 +2173,13 @@ function renderOptionGuide() {
     Object.entries(ST.options.difficulty_preset_descriptions || {}).forEach(([k, v]) => addSec('Difficulty Presets (Tab 2)', k, v));
   }
   Object.entries(DIFF_SLIDER_TIPS || {}).forEach(([k, v]) => addSec('Difficulty Multipliers (Tab 2)', k, v));
-  Object.entries(EXP_SLIDER_TIPS || {}).forEach(([k, v]) => addSec('Experimental Lab Sliders (Tab 8)', k, v));
+  Object.entries(NONAC_SLIDER_TIPS || {}).forEach(([k, v]) => addSec('Non-AC Enemy Editor (Tab 6)', k, v));
+  Object.entries(EXP_SLIDER_TIPS || {}).forEach(([k, v]) => addSec('Experimental Lab Sliders (Tab 9)', k, v));
   Object.entries(TIP_MAP || {}).forEach(([id, v]) => {
     const grp = id.startsWith('exp_') || id.startsWith('btnResetExp') || id.startsWith('btnApplyExp') || id === 'tabBtnExp' || id === 'expUnlockLbl'
-      ? 'Experimental Lab (Tab 8)'
-      : (id.startsWith('d_') || id.includes('Diff') ? 'Difficulty & Enemies (Tab 2)' : 'Studio Controls & Randomizer');
+      ? 'Experimental Lab (Tab 9)'
+      : (id.startsWith('na_') || id.includes('Bw') || id.includes('NonAc') ? 'Non-AC Enemy Editor (Tab 6)'
+        : (id.startsWith('d_') || id.includes('Diff') ? 'Difficulty & Enemies (Tab 2)' : 'Studio Controls & Randomizer'));
     addSec(grp, id, v);
   });
   document.getElementById('optionGuideList').innerHTML = rows.join('') || '<div class="sub">No matching options found.</div>';

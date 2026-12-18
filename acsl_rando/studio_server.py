@@ -35,6 +35,12 @@ from .html_spoiler import write_html_spoiler
 from .iso_bnd import copy_and_patch_iso
 from .logic import normalize_seed
 from .mips_patch import build_patches
+from .non_ac_enemies import (
+    NonAcGlobalConfig,
+    def_damage_pct,
+    validate_non_ac_global_config,
+    weapon_type_label,
+)
 from .pack import generate_tournament_pack
 from .paint import generate_paint_bytes
 from .parts_db import (
@@ -224,6 +230,8 @@ class StudioSession:
                     "missions": [],
                     "arena_ladder": [],
                     "opponents": [],
+                    "non_ac_enemies": [],
+                    "non_ac_edit_count": 0,
                     "progression": {"unlocks": [], "hidden": [], "t0": [], "t1": [], "t2": []},
                 }
 
@@ -377,6 +385,74 @@ class StudioSession:
                 for op, np in res.hidden_map
             ]
 
+            def _non_ac_sort_key(e_obj: Any) -> tuple[int, int]:
+                if e_obj.index == 46:
+                    return (0, e_obj.index)
+                if e_obj.category == "boss":
+                    return (1, e_obj.index)
+                if not e_obj.protected and e_obj.total_spawns > 0:
+                    return (2, e_obj.index)
+                if e_obj.protected:
+                    return (3, e_obj.index)
+                return (4, e_obj.index)
+
+            non_ac_out = []
+            for orig_e in sorted(db.non_ac_enemies.values(), key=_non_ac_sort_key):
+                eff_e = cp.effective_non_ac.get(orig_e.index, orig_e)
+                non_ac_out.append({
+                    "index": eff_e.index,
+                    "name": eff_e.name,
+                    "category": eff_e.category,
+                    "protected": eff_e.protected,
+                    "missions": list(eff_e.missions),
+                    "total_spawns": eff_e.total_spawns,
+                    "behavior_id": eff_e.behavior_id,
+                    "flags": eff_e.flags,
+                    "weapon_bank_idx": eff_e.weapon_bank_idx,
+                    "shared_weapon_bank_peers": list(eff_e.shared_weapon_bank_peers),
+                    "modified": eff_e != orig_e,
+                    "ap": eff_e.ap,
+                    "shell_def": eff_e.shell_def,
+                    "en_def": eff_e.en_def,
+                    "special_def": eff_e.special_def,
+                    "en_dmg_pct": def_damage_pct(eff_e.en_def),
+                    "shell_dmg_pct": def_damage_pct(eff_e.shell_def),
+                    "hitbox_radius": eff_e.hitbox_radius,
+                    "hitbox_height": eff_e.hitbox_height,
+                    "turn_speed": eff_e.turn_speed,
+                    "fwd_accel": eff_e.fwd_accel,
+                    "max_fwd_speed": eff_e.max_fwd_speed,
+                    "strafe_accel": eff_e.strafe_accel,
+                    "max_strafe_speed": eff_e.max_strafe_speed,
+                    "max_vert_speed": eff_e.max_vert_speed,
+                    "w0_flags": eff_e.w0_flags,
+                    "w0_type": weapon_type_label(eff_e.w0_flags),
+                    "w0_damage": eff_e.w0_damage,
+                    "w0_heat": eff_e.w0_heat,
+                    "w0_ammo": eff_e.w0_ammo,
+                    "w0_reload": eff_e.w0_reload,
+                    "w0_velocity": eff_e.w0_velocity,
+                    "w0_range": eff_e.w0_range,
+                    "w1_flags": eff_e.w1_flags,
+                    "w1_type": weapon_type_label(eff_e.w1_flags),
+                    "w1_damage": eff_e.w1_damage,
+                    "w1_heat": eff_e.w1_heat,
+                    "w1_ammo": eff_e.w1_ammo,
+                    "w1_reload": eff_e.w1_reload,
+                    "w1_velocity": eff_e.w1_velocity,
+                    "w1_range": eff_e.w1_range,
+                    "vanilla": {
+                        "ap": orig_e.ap,
+                        "shell_def": orig_e.shell_def,
+                        "en_def": orig_e.en_def,
+                        "special_def": orig_e.special_def,
+                        "w0_damage": orig_e.w0_damage,
+                        "w1_damage": orig_e.w1_damage,
+                        "max_fwd_speed": orig_e.max_fwd_speed,
+                        "max_strafe_speed": orig_e.max_strafe_speed,
+                    },
+                })
+
             return {
                 "version": __version__,
                 "iso_path": self.iso_path,
@@ -413,6 +489,8 @@ class StudioSession:
                 "missions": missions_out,
                 "arena_ladder": arena_out,
                 "opponents": opp_out,
+                "non_ac_enemies": non_ac_out,
+                "non_ac_edit_count": cp.non_ac_edit_count,
                 "progression": {
                     "unlocks": unlocks_out,
                     "hidden": hidden_out,
@@ -468,6 +546,20 @@ class StudioSession:
             if "opponent_ac_overrides" in patch:
                 for k, v in patch["opponent_ac_overrides"].items():
                     self.project.opponent_ac_overrides.setdefault(str(k), {}).update(v)
+            if "non_ac_global" in patch:
+                g_upd = dict(patch["non_ac_global"])
+                cur_g = self.project.non_ac_global
+                valid_g = set(NonAcGlobalConfig.__dataclass_fields__.keys())
+                self.project.non_ac_global = validate_non_ac_global_config(
+                    replace(cur_g, **{k: v for k, v in g_upd.items() if k in valid_g})
+                )
+            if "non_ac_overrides" in patch:
+                for k, v in patch["non_ac_overrides"].items():
+                    self.project.non_ac_overrides.setdefault(str(k), {}).update(v)
+            if "replace_non_ac_overrides" in patch:
+                self.project.non_ac_overrides = dict(patch["replace_non_ac_overrides"])
+            if "clear_non_ac_enemy" in patch:
+                self.project.non_ac_overrides.pop(str(patch["clear_non_ac_enemy"]), None)
             if "unlock_3030_overrides" in patch:
                 for k, v in patch["unlock_3030_overrides"].items():
                     self.project.unlock_3030_overrides.setdefault(str(k), {}).update(v)
@@ -489,6 +581,9 @@ class StudioSession:
                 self.project.arena_pilot_overrides = {}
             if scope in ("all", "opponents"):
                 self.project.opponent_ac_overrides = {}
+            if scope in ("all", "non_ac"):
+                self.project.non_ac_global = NonAcGlobalConfig()
+                self.project.non_ac_overrides = {}
             if scope in ("all", "experimental"):
                 self.project.experimental = ExperimentalConfig()
             if scope == "all":
@@ -545,6 +640,7 @@ def build_compiled_iso(
         extra_bnd_patches={**cp.standalone_ai_overrides, **cp.mission_bonus_overrides},
         extra_shop_waves=res.extra_shop_waves,
         drip_shop_unlocks=res.drip_shop_unlocks,
+        non_ac_sub_patches=cp.non_ac_sub_patches,
     )
 
     copy_and_patch_iso(
@@ -754,7 +850,16 @@ def make_studio_server(session: StudioSession, port: int = 0) -> ThreadingHTTPSe
                             with session._lock:
                                 session.build_progress = 1.0
                                 session.build_message = f"Complete: {os.path.basename(final_iso)}"
-                                session.build_log = f"Patched ISO : {final_iso}\nSpoiler/Log : {sp_p}\nChecksum    : {compute_placement_checksum(cp_ref.result)}"
+                                non_ac_line = (
+                                    f"\nNon-AC Edits: {cp_ref.non_ac_edit_count} enemy types "
+                                    f"({len(cp_ref.non_ac_sub_patches)} BND 10 sub-patches)"
+                                    if cp_ref.non_ac_edit_count > 0
+                                    else ""
+                                )
+                                session.build_log = (
+                                    f"Patched ISO : {final_iso}\nSpoiler/Log : {sp_p}\n"
+                                    f"Checksum    : {compute_placement_checksum(cp_ref.result)}{non_ac_line}"
+                                )
                                 session.build_running = False
                         except Exception as exc:
                             with session._lock:

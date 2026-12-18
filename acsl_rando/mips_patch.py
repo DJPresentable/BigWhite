@@ -505,6 +505,7 @@ def build_patches(
     extra_bnd_patches: Dict[int, bytes] | None = None,
     extra_shop_waves: List[Tuple[int, int, List[Part]]] | None = None,
     drip_shop_unlocks: List[Tuple[int, int, Part]] | None = None,
+    non_ac_sub_patches: List[Tuple[int, bytes, bytes]] | None = None,
 ) -> Tuple[Dict[int, bytes], Dict[int, bytes], Dict[int, List[Tuple[int, bytes]]]]:
     """Construct verified ELF, full BND, and in-place BND sub-patches for Ultra Edition."""
     pace = (shop_tier_pace or "vanilla").strip().lower()
@@ -800,6 +801,15 @@ def build_patches(
                         record_sub(bid, rel_off, new_bytes)
             for bid, buf in mutable_full.items():
                 bnd_patches[bid] = bytes(buf)
+
+        if non_ac_sub_patches:
+            for rel_off, expected_old, new_bytes in non_ac_sub_patches:
+                actual_old = iso.read_bnd_slice(10, rel_off, len(expected_old))
+                if actual_old != expected_old:
+                    raise ValueError(
+                        f"Non-AC sub-patch mismatch BND 10+0x{rel_off:X}: got {actual_old.hex()}, expected {expected_old.hex()}"
+                    )
+                record_sub(10, rel_off, new_bytes)
 
     op_ov = opponent_op_mask_overrides or {}
     handled_op_masks: set[int] = set()

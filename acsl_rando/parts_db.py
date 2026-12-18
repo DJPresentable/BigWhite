@@ -9,6 +9,7 @@ from typing import Dict, List, Set, Tuple
 import unicodedata
 
 from .iso_bnd import ELF_VA_TO_FOFF_DELTA, SilentLineIso
+from .non_ac_enemies import NonAcEnemy, load_non_ac_enemies_from_iso
 
 
 CAT_NAMES: Tuple[str, ...] = (
@@ -368,6 +369,9 @@ class GamePartsDatabase:
     raw_opponent_op_masks: Dict[int, Tuple[int, int]] = field(default_factory=dict)
     raw_standalone_ai_bnds: Dict[int, bytes] = field(default_factory=dict)
     raw_mission_bonus_bnds: Dict[int, bytes] = field(default_factory=dict)
+    raw_enemy_sub0: bytes = b""
+    raw_enemy_sub1: bytes = b""
+    non_ac_enemies: Dict[int, NonAcEnemy] = field(default_factory=dict)
 
 
 def _decode_part_text(raw: bytes) -> str:
@@ -763,6 +767,8 @@ def load_database_from_iso(iso_path: str) -> GamePartsDatabase:
                 mpay = struct.unpack_from("<I", mrec, MISSION_PAY_OFF)[0]
                 missions.append(MissionInfo(index=mi, title=mtitle, base_pay=mpay, rec_off=moff))
 
+        raw_enemy_sub0, raw_enemy_sub1, non_ac_enemies = load_non_ac_enemies_from_iso(iso)
+
     # Parse vanilla shop tiers (preserving unique keys)
     t0 = parse_shop_tier_table(elf, SHOP_TIER_VAS[0])
     t1 = parse_shop_tier_table(elf, SHOP_TIER_VAS[1])
@@ -821,4 +827,7 @@ def load_database_from_iso(iso_path: str) -> GamePartsDatabase:
         raw_opponent_op_masks=raw_opponent_op_masks,
         raw_standalone_ai_bnds=raw_standalone_ai_bnds,
         raw_mission_bonus_bnds=raw_mission_bonus_bnds,
+        raw_enemy_sub0=raw_enemy_sub0,
+        raw_enemy_sub1=raw_enemy_sub1,
+        non_ac_enemies=non_ac_enemies,
     )

@@ -33,6 +33,12 @@ from .logic import (
     normalize_seed,
     randomize_game,
 )
+from .non_ac_enemies import (
+    NonAcEnemy,
+    NonAcGlobalConfig,
+    materialize_non_ac_patches,
+    validate_non_ac_global_config,
+)
 from .paint import generate_paint_bytes
 from .parts_db import (
     AI_BLOCK_SIZE,
@@ -78,11 +84,13 @@ def _parse_key(text: str) -> Tuple[int, int]:
 class ModProject:
     """Serializable Editor + Randomizer project (.bwmod)."""
 
-    version: str = "4.5.0"
+    version: str = "4.6.0"
     randomize_enabled: bool = True
     randomizer: RandomizerConfig = field(default_factory=RandomizerConfig)
     difficulty: DifficultyConfig = field(default_factory=DifficultyConfig)
     experimental: ExperimentalConfig = field(default_factory=ExperimentalConfig)
+    non_ac_global: NonAcGlobalConfig = field(default_factory=NonAcGlobalConfig)
+    non_ac_overrides: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     part_edits: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     starter_ac_slots: Optional[List[int]] = None
     starter_paint_hex: Optional[str] = None
@@ -101,6 +109,8 @@ class ModProject:
             "randomizer": asdict(self.randomizer),
             "difficulty": asdict(self.difficulty),
             "experimental": asdict(self.experimental),
+            "non_ac_global": asdict(self.non_ac_global),
+            "non_ac_overrides": self.non_ac_overrides,
             "part_edits": self.part_edits,
             "starter_ac_slots": self.starter_ac_slots,
             "starter_paint_hex": self.starter_paint_hex,
@@ -125,18 +135,26 @@ class ModProject:
             DifficultyConfig(**{k: v for k, v in d_raw.items() if k in valid_d})
         )
 
-        e_raw = data.get("experimental") or {}
+        e_raw = data.get("ex") or data.get("experimental") or {}
         valid_e = set(ExperimentalConfig.__dataclass_fields__.keys())
         ecfg = validate_experimental_config(
             ExperimentalConfig(**{k: v for k, v in e_raw.items() if k in valid_e})
         )
 
+        ng_raw = data.get("non_ac_global") or {}
+        valid_ng = set(NonAcGlobalConfig.__dataclass_fields__.keys())
+        ngcfg = validate_non_ac_global_config(
+            NonAcGlobalConfig(**{k: v for k, v in ng_raw.items() if k in valid_ng})
+        )
+
         return cls(
-            version=str(data.get("version", "4.5.0")),
+            version=str(data.get("version", "4.6.0")),
             randomize_enabled=bool(data.get("randomize_enabled", True)),
             randomizer=rcfg,
             difficulty=dcfg,
             experimental=ecfg,
+            non_ac_global=ngcfg,
+            non_ac_overrides=dict(data.get("non_ac_overrides") or {}),
             part_edits=dict(data.get("part_edits") or {}),
             starter_ac_slots=list(data["starter_ac_slots"]) if data.get("starter_ac_slots") else None,
             starter_paint_hex=data.get("starter_paint_hex"),
@@ -172,6 +190,9 @@ class CompiledProject:
     standalone_ai_overrides: Dict[int, bytes] = field(default_factory=dict)
     mission_bonus_overrides: Dict[int, bytes] = field(default_factory=dict)
     experimental_elf_patches: Dict[int, bytes] = field(default_factory=dict)
+    effective_non_ac: Dict[int, NonAcEnemy] = field(default_factory=dict)
+    non_ac_sub_patches: List[Tuple[int, bytes, bytes]] = field(default_factory=list)
+    non_ac_edit_count: int = 0
     starter_is_legal: bool = True
     warnings: List[str] = field(default_factory=list)
 
@@ -535,6 +556,15 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
             f"{len(standalone_ai_ov)} standalone AI, {len(mission_bonus_ov)} bonus tables)"
         )
 
+    eff_non_ac, non_ac_sub_patches, non_ac_edit_count = materialize_non_ac_patches(
+        db.raw_enemy_sub0,
+        db.raw_enemy_sub1,
+        db.non_ac_enemies,
+        project.non_ac_global,
+        project.non_ac_overrides,
+        seed_str,
+    )
+
     return CompiledProject(
         result=compiled_res,
         mission_pay_overrides=mission_pay_map,
@@ -545,6 +575,9 @@ def compile_project(db: GamePartsDatabase, project: ModProject) -> CompiledProje
         standalone_ai_overrides=standalone_ai_ov,
         mission_bonus_overrides=mission_bonus_ov,
         experimental_elf_patches=exp_elf,
+        effective_non_ac=eff_non_ac,
+        non_ac_sub_patches=non_ac_sub_patches,
+        non_ac_edit_count=non_ac_edit_count,
         starter_is_legal=is_legal,
         warnings=warnings,
     )

@@ -29,6 +29,14 @@ from acsl_rando.logic import (
     _is_legal_starter,
     randomize_game,
 )
+from acsl_rando.non_ac_enemies import (
+    BIG_WHITE_ENEMY_IDX,
+    BND_ENEMY_PARAM_ID,
+    ENEMY_SUB0_OFF,
+    ENEMY_SUB1_OFF,
+    NonAcGlobalConfig,
+    def_damage_pct,
+)
 from acsl_rando.mips_patch import (
     HOOK_REGISTER_REWARD_VA,
     HOOK_STARTER_STASH_VA,
@@ -1421,6 +1429,101 @@ def test_v450_multi_wave_and_drip_shop_unlocks(db):
     print("[PASS] v4.5.0 Multi-Wave Shop Tiers (5/6 waves relocated ELF) and Drip-Feed Unlocks (BND 3030/3009 slots 87..127) verified")
 
 
+def test_non_ac_enemy_editor(db):
+    assert len(db.non_ac_enemies) == 128
+    bw = db.non_ac_enemies[BIG_WHITE_ENEMY_IDX]
+    assert bw.index == 46 and not bw.protected and bw.ap == 18800
+    assert bw.shell_def == 3 and bw.en_def == 3
+    assert bw.w0_damage == 300 and bw.w1_damage == 160
+    assert bw.total_spawns >= 4 and any("Lawdas Factory" in m for m in bw.missions)
+    assert abs(def_damage_pct(7) - 12.5) < 1e-6 and abs(def_damage_pct(-8) - 200.0) < 1e-6
+
+    ibis = db.non_ac_enemies[47]
+    bio = db.non_ac_enemies[44]
+    sat = db.non_ac_enemies[57]
+    assert ibis.ap == 37000 and bio.ap == 38500 and bio.shell_def == 5 and bio.en_def == 5
+    assert sat.ap == 680 and sat.shell_def == 7 and sat.en_def == 7
+    for prot_idx in (0, 6, 8, 9, 29, 50, 65, 66):
+        assert db.non_ac_enemies[prot_idx].protected is True
+
+    # Global scaling + Big White quick-tuner + manual shared-bank weapon & MT edit
+    proj = ModProject(
+        randomize_enabled=False,
+        non_ac_global=NonAcGlobalConfig(
+            ap_mult=1.5,
+            en_def_shift=-2,
+            shell_def_shift=1,
+            wpn_dmg_mult=1.25,
+            speed_mult=1.1,
+            big_white_en_def=7,
+            big_white_shell_def=-4,
+            big_white_ap_mult=2.0,
+        ),
+        non_ac_overrides={
+            "46": {"w0_damage": 777, "turn_speed": 0.05},
+            "31": {"en_def": -6, "w0_damage": 444},  # shares bank 31 with #106
+        },
+    )
+    cp = compile_project(db, proj)
+    assert cp.non_ac_edit_count > 0
+    bw_eff = cp.effective_non_ac[46]
+    assert bw_eff.ap == 37600
+    assert bw_eff.en_def == 7 and bw_eff.shell_def == -4
+    assert bw_eff.w0_damage == 777 and abs(bw_eff.turn_speed - 0.05) < 1e-4
+
+    # Protected objects must remain completely untouched by global scaling
+    assert cp.effective_non_ac[6].ap == 60000 and cp.effective_non_ac[6].en_def == 100
+    assert cp.effective_non_ac[8].ap == 60000 and cp.effective_non_ac[29].ap == 1
+
+    # Shared weapon bank sync (#31 & #106 share bank 31)
+    assert cp.effective_non_ac[31].en_def == -6
+    assert cp.effective_non_ac[31].w0_damage == 444
+    assert cp.effective_non_ac[106].w0_damage == 444
+
+    # Verify non-overlapping sorted BND 10 sub-patches and build_patches verification
+    prev_end = -1
+    for off, old_b, new_b in cp.non_ac_sub_patches:
+        assert off >= prev_end, f"Overlapping BND 10 patch at 0x{off:X}"
+        assert len(old_b) == len(new_b) > 0 and old_b != new_b
+        prev_end = off + len(new_b)
+
+    res = cp.result
+    unlock_pairs = [(s.record_index, p) for s, p in res.unlock_3030_map]
+    _elf, _bnd, bnd_sub = build_patches(
+        db=db,
+        starter_slots=res.starter_ac.slots,
+        shop_tiers=res.shop_tiers,
+        unlock_3030_map=unlock_pairs,
+        hidden_map=res.hidden_map,
+        non_ac_sub_patches=cp.non_ac_sub_patches,
+    )
+    assert BND_ENEMY_PARAM_ID in bnd_sub
+
+    # Reconstruct patched BND 10 slice and check exact verified offsets
+    sub_map = dict(bnd_sub[BND_ENEMY_PARAM_ID])
+    with SilentLineIso(ISO_PATH) as iso:
+        b10_buf = bytearray(iso.read_bnd(BND_ENEMY_PARAM_ID))
+    for roff, nb in bnd_sub[BND_ENEMY_PARAM_ID]:
+        b10_buf[roff: roff + len(nb)] = nb
+    bw_base = ENEMY_SUB0_OFF + 46 * 512
+    assert struct.unpack_from("<H", b10_buf, bw_base + 4)[0] == 37600
+    assert struct.unpack_from("<bb", b10_buf, bw_base + 66) == (-4, 7)
+    assert struct.unpack_from("<H", b10_buf, ENEMY_SUB1_OFF + 46 * 256 + 0x1A)[0] == 777
+    assert struct.unpack_from("<H", b10_buf, ENEMY_SUB1_OFF + 31 * 256 + 0x1A)[0] == 444
+
+    # Share Code & JSON persistence round-trip
+    code = encode_project_code(proj)
+    assert code.startswith("BIGWHITE-")
+    proj2 = decode_project_code(code)
+    assert proj2.non_ac_global.big_white_en_def == 7
+    assert proj2.non_ac_global.big_white_ap_mult == 2.0
+    assert proj2.non_ac_overrides["46"]["w0_damage"] == 777
+    j_copy = ModProject.from_dict(proj.to_dict())
+    assert j_copy.non_ac_global == proj.non_ac_global and j_copy.non_ac_overrides == proj.non_ac_overrides
+
+    print("[PASS] Non-AC Enemy Editor (BND 10 sub[0]/sub[1], Big White #46, MTs, shared weapon banks & Share Code) verified")
+
+
 def test_studio_http_api(db):
     session = StudioSession(initial_iso=ISO_PATH, skip_update_check=True)
     srv = make_studio_server(session, port=0)
@@ -1438,6 +1541,7 @@ def test_studio_http_api(db):
         assert "optionGuideModal" in html_page and "customCloneCard" in html_page
         assert "show-inline-help" in html_page and "checkUpdatesNow" in html_page
         assert "r_shop_drip_mode" in html_page
+        assert "tab-nonac" in html_page and "nonAcInspectorBody" in html_page and "na_bw_en_def" in html_page
 
         upd = json.loads(urllib.request.urlopen(f"{base}/api/update-status").read().decode("utf-8"))
         assert upd["current_version"] == __version__ and upd["available"] is False and upd["checking"] is False
@@ -1451,6 +1555,8 @@ def test_studio_http_api(db):
         assert len(state["options"]["clone_custom_opi_modes"]) == 4
         assert len(state["compiled"]["champion_slots"]) == 14 and len(state["compiled"]["champion_paint_hex"]) == 160
         assert len(state["parts"]) == 428 and len(state["missions"]) == 34 and len(state["arena_ladder"]) == 41
+        assert len(state["non_ac_enemies"]) == 128
+        assert state["non_ac_enemies"][0]["index"] == 46
         assert state["compiled"]["share_code"].startswith("BIGWHITE-")
         assert state["compiled"]["experimental_active"] is False
 
@@ -1482,6 +1588,17 @@ def test_studio_http_api(db):
         assert len(st_cp["project"]["experimental"]["clone_custom_paint_hex"]) == 160
         st_exp_rst = post_json("/api/reset-edits", {"scope": "experimental"})
         assert st_exp_rst["compiled"]["experimental_active"] is False
+
+        st_na = post_json("/api/project", {"patch": {
+            "non_ac_global": {"big_white_en_def": -6, "ap_mult": 1.2},
+            "non_ac_overrides": {"46": {"w0_damage": 650}},
+        }})
+        bw_row = next(e for e in st_na["non_ac_enemies"] if e["index"] == 46)
+        assert bw_row["en_def"] == -6 and bw_row["en_dmg_pct"] == 175.0 and bw_row["w0_damage"] == 650
+        st_na_clr = post_json("/api/project", {"patch": {"clear_non_ac_enemy": 46}})
+        assert "46" not in st_na_clr["project"]["non_ac_overrides"]
+        st_na_rst = post_json("/api/reset-edits", {"scope": "non_ac"})
+        assert st_na_rst["non_ac_edit_count"] == 0
 
         st3 = post_json("/api/project", {"patch": {"mission_pay_overrides": {"1": 88000}}})
         assert st3["missions"][0]["eff_pay"] == 88000
@@ -1529,5 +1646,6 @@ if __name__ == "__main__":
     test_v430_experimental_ai_physics_clones_and_bonus(database)
     test_v440_custom_clone_army_and_ui(database)
     test_v450_multi_wave_and_drip_shop_unlocks(database)
+    test_non_ac_enemy_editor(database)
     test_studio_http_api(database)
     print("\nALL BIGWHITE TESTS PASSED!")
