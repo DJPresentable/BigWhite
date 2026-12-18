@@ -856,16 +856,28 @@ async function checkUpdatesNow() {
       _showUpdateBanner(u);
       toast(`Update available: ${u.tag_name}`);
     } else {
-      toast(`BigWhite v${(u && u.current_version) || (ST && ST.version) || '4.4.1'} is up to date!`);
+      toast(`BigWhite v${(u && u.current_version) || (ST && ST.version) || ''} is up to date!`);
     }
   } catch (e) { toast(e.message); }
 }
 async function installUpdateNow() {
+  const btn = document.getElementById('btnInstallUpdate');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Downloading...';
+  }
   try {
     toast('Downloading update & restarting BigWhite...');
     await api('/api/install-update', {});
-    document.getElementById('updateBannerMsg').textContent = 'Update downloaded! Restarting BigWhite.exe...';
-  } catch (e) { toast(e.message); }
+    document.getElementById('updateBannerMsg').textContent = 'Update installed! Restarting BigWhite.exe (a new tab will open shortly)...';
+    if (btn) btn.textContent = 'Restarting...';
+  } catch (e) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Install & Restart';
+    }
+    toast(e.message);
+  }
 }
 
 function renderAll() {

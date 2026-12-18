@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 import json
 import os
 import re
@@ -21,11 +22,59 @@ GITHUB_REPO = "DJPresentable/BigWhite"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 EXE_ASSET_NAME = "BigWhite.exe"
 SKIP_UPDATE_ENV = "BIGWHITE_SKIP_UPDATE"
+UPDATER_LOG_FILENAME = "bigwhite_updater.log"
 ALLOWED_DOWNLOAD_HOSTS: Tuple[str, ...] = (
     "github.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
 )
+
+
+def _log_updater(msg: str) -> None:
+    """Append a timestamped diagnostic line to %TEMP%\\bigwhite_updater.log."""
+    try:
+        log_path = os.path.join(tempfile.gettempdir(), UPDATER_LOG_FILENAME)
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(f"[{stamp}] {msg}\n")
+    except OSError:
+        pass
+
+
+def build_clean_relaunch_env(base_env: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """Return an environment dict scrubbed of PyInstaller --onefile bootloader state."""
+    src = dict(os.environ if base_env is None else base_env)
+    meipass = getattr(sys, "_MEIPASS", "") or ""
+    meipass_norm = os.path.normcase(os.path.normpath(meipass)) if meipass else ""
+    cleaned: dict[str, str] = {}
+    for k, v in src.items():
+        ku = k.upper()
+        if ku.startswith(("_PYI_", "_MEIPASS")) or ku in (
+            "TCL_LIBRARY",
+            "TK_LIBRARY",
+            "PYTHONHOME",
+            "PYTHONPATH",
+        ):
+            continue
+        if ku == "PATH" and v:
+            kept: list[str] = []
+            for entry in v.split(os.pathsep):
+                norm_entry = os.path.normcase(os.path.normpath(entry.strip())) if entry.strip() else ""
+                base = os.path.basename(norm_entry)
+                if base.startswith("_mei"):
+                    continue
+                if meipass_norm and norm_entry == meipass_norm:
+                    continue
+                kept.append(entry)
+            cleaned[k] = os.pathsep.join(kept)
+            continue
+        cleaned[k] = v
+    return cleaned
+
+
+def _batch_escape(text: str) -> str:
+    """Escape literal percent signs for safe embedding inside a Windows .cmd script."""
+    return text.replace("%", "%%")
 
 
 @dataclass(frozen=True)
@@ -65,21 +114,35 @@ def _is_allowed_download_url(url: str, allow_local_host: bool = False) -> bool:
 
 
 def cleanup_stale_staged_exe(current_exe: Optional[str] = None) -> None:
-    """Remove leftover '<exe>.new' staging file from a previous cancelled or completed update."""
+    """Remove leftover '<exe>.new', '<exe>.old', and '<exe>.old.<pid>' files from prior updates."""
     exe = current_exe or (sys.executable if getattr(sys, "frozen", False) else "")
     if not exe:
         return
-    staged = f"{exe}.new"
+    abs_exe = os.path.abspath(exe)
+    for candidate in (f"{abs_exe}.new", f"{abs_exe}.old"):
+        try:
+            if os.path.isfile(candidate):
+                os.remove(candidate)
+        except OSError:
+            pass
+    parent_dir = os.path.dirname(abs_exe) or "."
+    old_prefix = f"{os.path.basename(abs_exe)}.old.".lower()
     try:
-        if os.path.isfile(staged):
-            os.remove(staged)
+        for entry in os.listdir(parent_dir):
+            if entry.lower().startswith(old_prefix):
+                p = os.path.join(parent_dir, entry)
+                if os.path.isfile(p):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
     except OSError:
         pass
 
 
 def check_for_update(
     current_version: str = __version__,
-    timeout: float = 3.5,
+    timeout: float = 5.0,
     api_url: str = RELEASES_API_URL,
     allow_local_host: bool = False,
 ) -> Optional[UpdateInfo]:
@@ -123,7 +186,8 @@ def check_for_update(
             release_url=str(data.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases/latest"),
             release_notes=str(data.get("body") or ""),
         )
-    except Exception:
+    except Exception as exc:
+        _log_updater(f"check_for_update error ({api_url}): {type(exc).__name__}: {exc}")
         return None
 
 
@@ -182,26 +246,63 @@ def build_windows_swap_script(
     staged_exe: str,
     extra_args: Sequence[str] = (),
 ) -> str:
-    """Generate a self-deleting .cmd script that replaces current_exe once pid exits and relaunches."""
+    """Generate a self-deleting .cmd script that safely swaps a running/locked EXE and relaunches."""
     cur = os.path.abspath(current_exe)
     stg = os.path.abspath(staged_exe)
-    arg_str = " ".join(subprocess.list2cmdline([str(a)]) for a in extra_args)
-    launch_line = f'start "" "{cur}" {arg_str}'.rstrip()
+    cur_dir = os.path.dirname(cur) or "."
+    old_exe = f"{cur}.old.{pid}"
+    log_path = os.path.join(tempfile.gettempdir(), UPDATER_LOG_FILENAME)
+
+    cur_b = _batch_escape(cur)
+    stg_b = _batch_escape(stg)
+    cur_dir_b = _batch_escape(cur_dir)
+    old_b = _batch_escape(old_exe)
+    log_b = _batch_escape(log_path)
+    arg_str = _batch_escape(" ".join(subprocess.list2cmdline([str(a)]) for a in extra_args))
+    launch_line = f'start "" /D "{cur_dir_b}" "{cur_b}" {arg_str}'.rstrip()
+
     return "\r\n".join([
         "@echo off",
         "chcp 65001 >nul",
         "setlocal",
+        'set "_PYI_APPLICATION_HOME_DIR="',
+        'set "_PYI_ARCHIVE_FILE="',
+        'set "_PYI_PARENT_PROCESS_LEVEL="',
+        'set "_PYI_SPLASH_IPC="',
+        'set "_MEIPASS="',
+        'set "_MEIPASS2="',
+        'set "TCL_LIBRARY="',
+        'set "TK_LIBRARY="',
         f"set {SKIP_UPDATE_ENV}=1",
+        "ping -n 2 127.0.0.1 >nul",
         "set /a TRIES=0",
-        ":retry",
-        f'move /Y "{stg}" "{cur}" >nul 2>&1',
+        ":direct_retry",
+        f'move /Y "{stg_b}" "{cur_b}" >nul 2>&1',
         "if not errorlevel 1 goto relaunch",
         "set /a TRIES+=1",
-        "if %TRIES% GEQ 30 goto cleanup",
+        "if %TRIES% GEQ 4 goto aside_start",
         "ping -n 2 127.0.0.1 >nul",
-        "goto retry",
+        "goto direct_retry",
+        ":aside_start",
+        "set /a ATRIES=0",
+        ":aside_retry",
+        f'move /Y "{cur_b}" "{old_b}" >nul 2>&1',
+        "if errorlevel 1 goto aside_wait",
+        f'move /Y "{stg_b}" "{cur_b}" >nul 2>&1',
+        "if not errorlevel 1 goto relaunch",
+        f'move /Y "{old_b}" "{cur_b}" >nul 2>&1',
+        ":aside_wait",
+        "set /a ATRIES+=1",
+        "if %ATRIES% GEQ 15 goto fail",
+        "ping -n 2 127.0.0.1 >nul",
+        "goto aside_retry",
         ":relaunch",
+        f'del /F /Q "{old_b}" >nul 2>&1',
+        f'>>"{log_b}" echo [%DATE% %TIME%] Swap succeeded for "{cur_b}"; relaunching.',
         launch_line,
+        "goto cleanup",
+        ":fail",
+        f'>>"{log_b}" echo [%DATE% %TIME%] ERROR: Swap failed after retries for "{cur_b}" (staged="{stg_b}").',
         ":cleanup",
         'del /F /Q "%~f0" >nul 2>&1',
         "",
@@ -213,19 +314,24 @@ def launch_windows_swap_and_restart(
     current_exe: Optional[str] = None,
     extra_args: Sequence[str] = (),
 ) -> str:
-    """Write swap .cmd to %TEMP% and launch detached so current EXE can exit cleanly and restart."""
-    cur = current_exe or sys.executable
+    """Write swap .cmd to %TEMP% and launch detached with scrubbed env so current EXE can restart cleanly."""
+    cur = os.path.abspath(current_exe or sys.executable)
     pid = os.getpid()
     cmd_path = os.path.join(tempfile.gettempdir(), f"bigwhite_update_{pid}.cmd")
     with open(cmd_path, "w", encoding="utf-8") as f:
         f.write(build_windows_swap_script(pid, cur, staged_exe, extra_args=extra_args))
 
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    clean_env = build_clean_relaunch_env()
+    cur_dir = os.path.dirname(cur) or None
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     subprocess.Popen(
         ["cmd.exe", "/c", cmd_path],
+        env=clean_env,
+        cwd=cur_dir,
         creationflags=flags,
         close_fds=True,
     )
+    _log_updater(f"Launched swap script pid={pid} cur={cur} staged={staged_exe} cmd={cmd_path}")
     return cmd_path
 
 
@@ -233,11 +339,12 @@ def auto_update_on_startup(extra_args: Sequence[str] = ()) -> bool:
     """Check GitHub Releases when launched as a Windows frozen EXE; return True if restarting into update."""
     if sys.platform != "win32" or not getattr(sys, "frozen", False):
         return False
+
+    cleanup_stale_staged_exe(sys.executable)
     if os.environ.get(SKIP_UPDATE_ENV) == "1":
         return False
 
-    cleanup_stale_staged_exe(sys.executable)
-    info = check_for_update(current_version=__version__, timeout=3.5)
+    info = check_for_update(current_version=__version__, timeout=6.0)
     if info is None:
         return False
 
@@ -247,7 +354,8 @@ def auto_update_on_startup(extra_args: Sequence[str] = ()) -> bool:
         with open(probe, "wb") as fp:
             fp.write(b"1")
         os.remove(probe)
-    except OSError:
+    except OSError as exc:
+        _log_updater(f"Startup update skipped (folder not writable for {sys.executable}): {exc}")
         return False
 
     import tkinter as tk
@@ -348,12 +456,15 @@ def auto_update_on_startup(extra_args: Sequence[str] = ()) -> bool:
 
     staged = str(result.get("staged") or "")
     if cancel_event.is_set() or result.get("error") is not None or not staged or not os.path.isfile(staged):
+        if result.get("error") is not None:
+            _log_updater(f"Startup download failed for {info.tag_name}: {result.get('error')}")
         cleanup_stale_staged_exe(sys.executable)
         return False
 
     try:
         launch_windows_swap_and_restart(staged, current_exe=sys.executable, extra_args=extra_args)
         return True
-    except Exception:
+    except Exception as exc:
+        _log_updater(f"Startup swap launch failed: {type(exc).__name__}: {exc}")
         cleanup_stale_staged_exe(sys.executable)
         return False

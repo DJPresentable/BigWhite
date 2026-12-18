@@ -82,10 +82,13 @@ from acsl_rando.pack import generate_tournament_pack
 from acsl_rando.project import ModProject, compile_project
 from acsl_rando.studio_server import StudioSession, build_compiled_iso, make_studio_server
 from acsl_rando.updater import (
+    build_clean_relaunch_env,
     build_windows_swap_script,
     check_for_update,
+    cleanup_stale_staged_exe,
     download_update_binary,
     is_newer_version,
+    launch_windows_swap_and_restart,
     parse_version,
 )
 from acsl_rando.parts_db import (
@@ -1120,10 +1123,113 @@ def test_auto_updater_version_download_and_swap():
         srv.shutdown()
         srv.server_close()
 
-    script = build_windows_swap_script(1234, r"C:\Apps\BigWhite.exe", r"C:\Apps\BigWhite.exe.new", ["--studio"])
-    assert "BIGWHITE_SKIP_UPDATE=1" in script and "move /Y" in script and 'start ""' in script
+    cleaned = build_clean_relaunch_env({
+        "SystemRoot": r"C:\Windows",
+        "PATH": r"C:\Users\me\AppData\Local\Temp\_MEI12345;C:\Windows\System32",
+        "Path": r"C:\Temp\_MEI9999\;C:\Windows",
+        "_PYI_PARENT_PROCESS_LEVEL": "1",
+        "_PYI_APPLICATION_HOME_DIR": r"C:\Temp\_MEI12345",
+        "_PYI_ARCHIVE_FILE": r"C:\Apps\BigWhite.exe",
+        "_PYI_SPLASH_IPC": "999",
+        "_MEIPASS": r"C:\Temp\_MEI12345",
+        "_MEIPASS2": r"C:\Temp\_MEI12345",
+        "TCL_LIBRARY": r"C:\Temp\_MEI12345\_tcl_data",
+        "TK_LIBRARY": r"C:\Temp\_MEI12345\_tk_data",
+    })
+    assert cleaned.get("SystemRoot") == r"C:\Windows"
+    assert cleaned.get("PATH") == r"C:\Windows\System32"
+    assert cleaned.get("Path") == r"C:\Windows"
+    for bad_k in (
+        "_PYI_PARENT_PROCESS_LEVEL",
+        "_PYI_APPLICATION_HOME_DIR",
+        "_PYI_ARCHIVE_FILE",
+        "_PYI_SPLASH_IPC",
+        "_MEIPASS",
+        "_MEIPASS2",
+        "TCL_LIBRARY",
+        "TK_LIBRARY",
+    ):
+        assert bad_k not in cleaned
+
+    script = build_windows_swap_script(1234, r"C:\Apps\BigWhite(4).exe", r"C:\Apps\BigWhite(4).exe.new", ["--studio"])
+    assert "BIGWHITE_SKIP_UPDATE=1" in script and "move /Y" in script and 'start "" /D' in script
+    assert ".old.1234" in script and "_PYI_PARENT_PROCESS_LEVEL=" in script
     assert "ping -n 2 127.0.0.1" in script and "ping -n 1" not in script
-    print("[PASS] Auto-updater version comparison, mock GitHub download + MZ validation, and swap script verified")
+    assert "if (" not in script and "if not (" not in script
+
+    if sys.platform == "win32":
+        import shutil
+        import subprocess
+        import time
+
+        with tempfile.TemporaryDirectory(prefix="bw_e2e_swap_") as td:
+            cur = os.path.join(td, "BigWhite(4).exe")
+            stg = f"{cur}.new"
+            marker = os.path.join(td, "marker.json")
+            shutil.copy2(sys.executable, cur)
+            shutil.copy2(sys.executable, stg)
+
+            lock_proc = subprocess.Popen(
+                [cur, "-c", "import time; time.sleep(30)"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            saved_env = {
+                k: os.environ.get(k)
+                for k in (
+                    "_PYI_PARENT_PROCESS_LEVEL",
+                    "_PYI_APPLICATION_HOME_DIR",
+                    "_PYI_ARCHIVE_FILE",
+                    "_MEIPASS2",
+                    "PATH",
+                )
+            }
+            try:
+                time.sleep(0.4)
+                py_dir = os.path.dirname(sys.executable)
+                cur_path = os.environ.get("PATH", "")
+                if py_dir.lower() not in cur_path.lower():
+                    os.environ["PATH"] = f"{py_dir};{cur_path}" if cur_path else py_dir
+                os.environ["_PYI_PARENT_PROCESS_LEVEL"] = "1"
+                os.environ["_PYI_APPLICATION_HOME_DIR"] = r"C:\fake\_MEI999"
+                os.environ["_PYI_ARCHIVE_FILE"] = cur
+                os.environ["_MEIPASS2"] = r"C:\fake\_MEI999"
+
+                marker_lit = repr(marker)
+                marker_script = (
+                    "import json, os; "
+                    f"open({marker_lit}, 'w', encoding='utf-8').write(json.dumps("
+                    "{k: v for k, v in os.environ.items() if k.startswith(('_PYI_', '_MEIPASS', 'BIGWHITE_'))}))"
+                )
+                launch_windows_swap_and_restart(stg, current_exe=cur, extra_args=["-c", marker_script])
+
+                deadline = time.monotonic() + 15.0
+                while time.monotonic() < deadline and not os.path.isfile(marker):
+                    time.sleep(0.2)
+                assert os.path.isfile(marker), "Locked-EXE swap and relaunch did not run within 15s"
+                data = json.loads(open(marker, "r", encoding="utf-8").read())
+                assert data.get("BIGWHITE_SKIP_UPDATE") == "1", f"Expected BIGWHITE_SKIP_UPDATE=1, got {data}"
+                leaked = [k for k in data if k.startswith(("_PYI_", "_MEIPASS"))]
+                assert not leaked, f"PyInstaller env vars leaked to relaunched process: {leaked}"
+                assert lock_proc.poll() is None, "Expected swap to succeed while old EXE stayed running"
+            finally:
+                for k, v in saved_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+                if lock_proc.poll() is None:
+                    lock_proc.terminate()
+                    try:
+                        lock_proc.wait(timeout=5)
+                    except Exception:
+                        lock_proc.kill()
+                time.sleep(0.25)
+                cleanup_stale_staged_exe(cur)
+                leftovers = [f for f in os.listdir(td) if ".old" in f.lower() or f.lower().endswith(".new")]
+                assert not leftovers, f"Stale update files left behind: {leftovers}"
+
+    print("[PASS] Auto-updater version comparison, mock GitHub download + MZ validation, clean env, and locked-EXE swap verified")
 
 
 def test_experimental_lab_elf_floats_and_e2e(db):

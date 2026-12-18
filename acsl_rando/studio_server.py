@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import struct
+import sys
 import threading
 import traceback
 from typing import Any, Dict, Optional
@@ -90,6 +91,7 @@ from .updater import (
     SKIP_UPDATE_ENV,
     UpdateInfo,
     check_for_update,
+    cleanup_stale_staged_exe,
     download_update_binary,
     launch_windows_swap_and_restart,
 )
@@ -105,6 +107,8 @@ class StudioSession:
         skip_update_check: bool = False,
     ):
         self._lock = threading.Lock()
+        if sys.platform == "win32" and getattr(sys, "frozen", False):
+            cleanup_stale_staged_exe(sys.executable)
         self.iso_path = os.path.abspath(initial_iso) if initial_iso and os.path.isfile(initial_iso) else ""
         self.db: Optional[GamePartsDatabase] = load_database_from_iso(self.iso_path) if self.iso_path else None
         self.project: ModProject = initial_project or ModProject()
@@ -788,11 +792,16 @@ def make_studio_server(session: StudioSession, port: int = 0) -> ThreadingHTTPSe
                 elif self.path == "/api/check-update":
                     self._send_json(200, session.force_check_update())
                 elif self.path == "/api/install-update":
-                    import sys
                     if not (sys.platform == "win32" and getattr(sys, "frozen", False)):
                         raise ValueError("One-click update is only supported in the BigWhite.exe Windows app.")
                     with session._lock:
                         info = session.update_info
+                    if info is None:
+                        info = check_for_update(current_version=__version__, timeout=6.0)
+                        if info is not None:
+                            with session._lock:
+                                session.update_info = info
+                                session.update_checked = True
                     if info is None:
                         raise ValueError("No newer BigWhite release available.")
                     staged = download_update_binary(info, sys.executable)
