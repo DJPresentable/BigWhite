@@ -77,7 +77,9 @@ def format_spoiler(db: GamePartsDatabase, res: RandomizerResult) -> str:
         f"LockOn={cfg.require_lockon_weapon}, Extras={cfg.randomize_starter_extras}"
     )
     lines.append(
-        f"Shop & Unlocks    : Curve={cfg.shop_curve}, TierPace={cfg.shop_tier_pace}, Econ={cfg.economy_mode}, "
+        f"Shop & Unlocks    : Curve={cfg.shop_curve}, TierPace={cfg.shop_tier_pace}"
+        + (f"(every={cfg.shop_unlock_every}m,count={cfg.shop_unlock_count})" if cfg.shop_tier_pace == "custom" else "")
+        + f", Drip={cfg.shop_drip_mode}, Econ={cfg.economy_mode}, "
         f"Tier0Mins={cfg.respect_shop_quantities}, Weighted={cfg.weighted_tiers}, "
         f"Back2nd={cfg.starter_back_second_copy}, OPI-Hid={cfg.op_intensify_hidden_only}, "
         f"ShuffleModes={cfg.shuffle_unlock_modes}, FastUnlocks={cfg.fast_unlocks}"
@@ -162,7 +164,17 @@ def format_spoiler(db: GamePartsDatabase, res: RandomizerResult) -> str:
     starter_keys = {p.key for p in ac.equipped_parts}
     show_prices = cfg.economy_mode in ("chaos_prices", "poverty_chaos", "dollar_store", "hyperinflation")
     for tier_idx, tier_parts in enumerate(res.shop_tiers):
-        label = ("Tier 0 (Initial Shop)", "Tier 1 (Mid-Game Unlock)", "Tier 2 (Late-Game Unlock)")[tier_idx]
+        w1_m, w2_m = res.shop_wave_missions
+        if tier_idx == 0:
+            label = "Tier 0 (Initial Shop)"
+        elif tier_idx == 1:
+            label = f"Wave 1 / Tier 1 (After Mission {w1_m})"
+        else:
+            label = (
+                f"Wave 2 / Tier 2 (After Mission {w2_m})"
+                if w2_m > 0
+                else "Wave 2 / Tier 2 (Disabled / Empty)"
+            )
         extra_2nd = sum(1 for p in tier_parts if p.key in starter_keys) if tier_idx == 0 else 0
         if extra_2nd > 0:
             copy_word = "copy" if extra_2nd == 1 else "copies"

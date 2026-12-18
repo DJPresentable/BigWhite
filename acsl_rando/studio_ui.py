@@ -175,7 +175,7 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
 <body>
 <header class="topbar">
   <div class="bar-group">
-    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill" onclick="checkUpdatesNow()" style="cursor:pointer;">v4.6.0</span></div>
+    <div class="brand"><img src="__ICON_64__" alt="Big White" width="30" height="30" style="border-radius:6px;border:1px solid #2a354d;image-rendering:pixelated;" /> BIGWHITE <span class="sub" style="font-weight:500;">Silent Line Studio</span> <span class="pill" id="verPill" onclick="checkUpdatesNow()" style="cursor:pointer;">v4.7.0</span></div>
     <select id="engineModeSel" onchange="toggleRandomizeMode()">
       <option value="1">Mode: Randomizer + Editor</option>
       <option value="0">Mode: Pure Editor (Vanilla Base)</option>
@@ -252,6 +252,8 @@ _RAW_STUDIO_HTML = r"""<!DOCTYPE html>
         <div class="form-grid">
           <div class="field"><label>Shop Curve</label><select id="r_shop_curve" onchange="pushRandoSel(this,'shop_curve')"></select></div>
           <div class="field"><label>Shop Tier Pace</label><select id="r_shop_tier_pace" onchange="pushRandoSel(this,'shop_tier_pace')"></select></div>
+          <div class="field"><label>Unlock Every N Missions</label><input type="number" min="1" max="15" id="r_shop_unlock_every" onchange="pushCustomShopSchedule()" /></div>
+          <div class="field"><label>Parts Per Unlock Wave</label><input type="number" min="1" max="100" id="r_shop_unlock_count" onchange="pushCustomShopSchedule()" /></div>
           <div class="field"><label>Shop Drip-Feed</label><select id="r_shop_drip_mode" onchange="pushRandoSel(this,'shop_drip_mode')"></select></div>
           <div class="field"><label>Economy Mode</label><select id="r_economy_mode" onchange="pushRandoSel(this,'economy_mode')"></select></div>
           <div class="field"><label>Starter Legs</label><select id="r_starter_leg_type" onchange="pushRandoSel(this,'starter_leg_type')"></select></div>
@@ -907,6 +909,16 @@ function renderAll() {
   });
   document.getElementById('r_en_margin').value = rc.en_margin;
   document.getElementById('r_starter_stash_count').value = rc.starter_stash_count;
+  const uEvery = document.getElementById('r_shop_unlock_every');
+  const uCount = document.getElementById('r_shop_unlock_count');
+  if (uEvery) {
+    uEvery.value = rc.shop_unlock_every !== undefined ? rc.shop_unlock_every : 2;
+    uEvery.closest('.field').style.opacity = rc.shop_tier_pace === 'custom' ? '1' : '0.68';
+  }
+  if (uCount) {
+    uCount.value = rc.shop_unlock_count !== undefined ? rc.shop_unlock_count : 10;
+    uCount.closest('.field').style.opacity = rc.shop_tier_pace === 'custom' ? '1' : '0.68';
+  }
   ['respect_shop_quantities','weighted_tiers','starter_back_second_copy','op_intensify_hidden_only',
    'shuffle_unlock_modes','fast_unlocks','start_with_opi','require_lockon_weapon','randomize_starter_extras',
    'randomize_arena_acs','randomize_arena_paint','randomize_mission_acs','shuffle_arena_ranks',
@@ -954,6 +966,11 @@ function pushRandoPatch(obj) { pushProjectPatch({randomizer: obj}); }
 function pushRandoSel(el, k) { pushRandoPatch({[k]: el.value}); }
 function pushRandoNum(el, k) { pushRandoPatch({[k]: parseInt(el.value || '0', 10)}); }
 function pushRandoChk(el, k) { pushRandoPatch({[k]: !!el.checked}); }
+function pushCustomShopSchedule() {
+  const every = parseInt(document.getElementById('r_shop_unlock_every')?.value || '2', 10);
+  const count = parseInt(document.getElementById('r_shop_unlock_count')?.value || '10', 10);
+  pushRandoPatch({shop_tier_pace: 'custom', shop_unlock_every: every, shop_unlock_count: count});
+}
 async function rollNewSeed() {
   ST = await api('/api/apply-preset', {roll_seed: true});
   saveAutoSave();
@@ -1962,7 +1979,9 @@ const TIP_MAP = {
   btnCopyCode: 'Encode your entire setup (Seed, Randomizer options, Difficulty sliders, and all custom edits) into one copy-pasteable BIGWHITE-... code.',
   btnLoadCode: 'Decode the pasted BIGWHITE-... / ACSLU3- / ACSLW2- Share Code and apply it immediately.',
   r_shop_curve: 'Parts available per shop tier: vanilla, starved (45 in Tier 0), balanced (~100 per tier), or open (210 parts in Tier 0 from Mission 1).',
-  r_shop_tier_pace: 'Controls how often bulk Shop waves unlock: vanilla (M10 / M23), fast (M4 / M10), instant (M1 / M2), waves_5 (5 waves: T1-T4 at M4/8/12/16), waves_6 (6 waves: M3/6/9/13/17), or waves_6_fast (6 rapid waves: M2/4/6/8/10).',
+  r_shop_tier_pace: 'Controls how often bulk Shop waves unlock (every wave now sends an in-game Global Cortex mail listing every unlocked part!): vanilla (M10 / M23), fast (M4 / M10), instant (M1 / M2), waves_5, waves_6, waves_6_fast, or custom (uses Unlock Every N Missions & Parts Per Unlock Wave).',
+  r_shop_unlock_every: 'Custom Shop Wave cadence (1-15 missions between bulk shop restocks). Editing this automatically sets Shop Tier Pace = custom. Each wave triggers an in-game mail listing every newly unlocked part!',
+  r_shop_unlock_count: 'Custom Shop Wave batch size (1-100 parts per bulk unlock wave). Editing this automatically sets Shop Tier Pace = custom (remaining parts fold into the final wave so all 428 parts remain obtainable).',
   r_shop_drip_mode: 'Drip-feeds individual Shop unlocks after missions using free BND 3030/3009 slots: off, every_mission (1 part/mission M1-M30), every_2_missions (1 part every 2 missions), or double_drip (2 parts/mission M1-M19)!',
   r_economy_mode: 'Controls part prices: vanilla, poverty (starter parts capped <= vanilla starter), chaos_prices (0.25x-2.5x), dollar_store (10% cost), or hyperinflation (1.5x-4x).',
   r_starter_leg_type: 'Force your Starting AC to use a specific leg class (biped, light, mid, heavy, rj, quad, tank, hover) or any.',

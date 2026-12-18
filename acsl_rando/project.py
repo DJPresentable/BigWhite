@@ -84,7 +84,7 @@ def _parse_key(text: str) -> Tuple[int, int]:
 class ModProject:
     """Serializable Editor + Randomizer project (.bwmod)."""
 
-    version: str = "4.6.0"
+    version: str = "4.7.0"
     randomize_enabled: bool = True
     randomizer: RandomizerConfig = field(default_factory=RandomizerConfig)
     difficulty: DifficultyConfig = field(default_factory=DifficultyConfig)

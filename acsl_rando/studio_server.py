@@ -640,6 +640,7 @@ def build_compiled_iso(
         extra_bnd_patches={**cp.standalone_ai_overrides, **cp.mission_bonus_overrides},
         extra_shop_waves=res.extra_shop_waves,
         drip_shop_unlocks=res.drip_shop_unlocks,
+        shop_wave_missions=res.shop_wave_missions,
         non_ac_sub_patches=cp.non_ac_sub_patches,
     )
 

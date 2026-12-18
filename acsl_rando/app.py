@@ -137,6 +137,7 @@ def run_randomizer_pipeline(
         name_overrides=res.name_overrides,
         extra_shop_waves=res.extra_shop_waves,
         drip_shop_unlocks=res.drip_shop_unlocks,
+        shop_wave_missions=res.shop_wave_missions,
     )
 
     if not dry_run:
@@ -217,7 +218,13 @@ def _format_cli_summary(res: RandomizerResult) -> str:
     if cfg.name_tag_mode != "off":
         ultra_tags.append(f"NameTags={cfg.name_tag_mode}")
     if cfg.shop_tier_pace != "vanilla":
-        ultra_tags.append(f"TierPace={cfg.shop_tier_pace}")
+        if cfg.shop_tier_pace == "custom":
+            w_cnt = 1 + (1 if (res.shop_tiers[2] and res.shop_wave_missions[1] > 0) else 0) + len(res.extra_shop_waves)
+            ultra_tags.append(
+                f"TierPace=custom(every={cfg.shop_unlock_every}m,count={cfg.shop_unlock_count},{w_cnt}waves)"
+            )
+        else:
+            ultra_tags.append(f"TierPace={cfg.shop_tier_pace}")
     if cfg.shop_drip_mode != "off":
         ultra_tags.append(f"ShopDrip={cfg.shop_drip_mode}")
     if cfg.shuffle_arena_ranks:
@@ -256,6 +263,8 @@ def run_cli(argv: list[str]) -> int:
     parser.add_argument("--respect-shop-quantities", action="store_true", help="Enforce Shop Tier 0 minimums")
     parser.add_argument("--shop-curve", choices=SHOP_CURVES, default="vanilla", help="Shop Tier 0/1/2 size curve")
     parser.add_argument("--shop-tier-pace", choices=SHOP_TIER_PACES, default="vanilla", help="Tier unlock wave speed / multi-wave count")
+    parser.add_argument("--shop-unlock-every", type=int, default=2, help="Missions between custom shop unlock waves (1..15, used with --shop-tier-pace custom)")
+    parser.add_argument("--shop-unlock-count", type=int, default=10, help="Parts per custom shop unlock wave (1..100, used with --shop-tier-pace custom)")
     parser.add_argument("--shop-drip", choices=SHOP_DRIP_MODES, default="off", help="Drip-feed shop unlocks across missions")
     parser.add_argument("--weighted-tiers", action="store_true", help="Progression bias toward later tiers")
     parser.add_argument("--no-starter-back-2nd-copy", action="store_true", help="Disable 2nd Starter back copy in Tier 0")
@@ -388,6 +397,8 @@ def run_cli(argv: list[str]) -> int:
             "--respect-shop-quantities": ("respect_shop_quantities", True),
             "--shop-curve": ("shop_curve", args.shop_curve),
             "--shop-tier-pace": ("shop_tier_pace", args.shop_tier_pace),
+            "--shop-unlock-every": ("shop_unlock_every", args.shop_unlock_every),
+            "--shop-unlock-count": ("shop_unlock_count", args.shop_unlock_count),
             "--shop-drip": ("shop_drip_mode", args.shop_drip),
             "--weighted-tiers": ("weighted_tiers", True),
             "--no-starter-back-2nd-copy": ("starter_back_second_copy", False),

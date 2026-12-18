@@ -44,7 +44,10 @@ from acsl_rando.mips_patch import (
     MULTI_SHOP_TIERS_VA,
     ORIG_REG_REWARD_SITE_VA,
     ORIG_SHOP_TIER_ADDIU_VA,
+    ORIG_SHOP_TIER_LBU_VA,
     ORIG_SHOP_TIER_LUI_VA,
+    ORIG_SHOP_TIER_LW_VA,
+    ORIG_SHOP_TIER_SLL_VA,
     ORIG_STARTER_INIT_RET_VA,
     ORIG_VM_PICKUP_SITE_VA,
     REMAP_TABLE_VA,
@@ -1379,15 +1382,21 @@ def test_v450_multi_wave_and_drip_shop_unlocks(db):
         final_iso, _sp = build_compiled_iso(ISO_PATH, out_iso, db, cp)
         with SilentLineIso(final_iso) as piso:
             elf = piso.read_elf()
-            # Verify relocated 0x25A8E0 (lui v1, 0x0058) and 0x25A8E8 (addiu v0, v1, 0x4A80)
+            # Verify 5 pointer-table relocated instructions at 0x25A8A4..0x25A904
+            w_sll = struct.unpack_from("<I", elf, ORIG_SHOP_TIER_SLL_VA - ELF_VA_TO_FOFF_DELTA)[0]
             w_lui = struct.unpack_from("<I", elf, ORIG_SHOP_TIER_LUI_VA - ELF_VA_TO_FOFF_DELTA)[0]
             w_add = struct.unpack_from("<I", elf, ORIG_SHOP_TIER_ADDIU_VA - ELF_VA_TO_FOFF_DELTA)[0]
+            w_lw = struct.unpack_from("<I", elf, ORIG_SHOP_TIER_LW_VA - ELF_VA_TO_FOFF_DELTA)[0]
+            w_lbu = struct.unpack_from("<I", elf, ORIG_SHOP_TIER_LBU_VA - ELF_VA_TO_FOFF_DELTA)[0]
+            assert w_sll == 0x00042080
             assert w_lui == 0x3C030058 and w_add == 0x24624A80
+            assert w_lw == 0x8E730000 and w_lbu == 0x92640000
 
-            # Read back all 6 shop tier tables from relocated MULTI_SHOP_TIERS_VA
+            # Read back all 6 packed shop tier tables via pointer table at MULTI_SHOP_TIERS_VA
             parsed_shop_keys = set()
+            ptrs = struct.unpack_from("<6I", elf, MULTI_SHOP_TIERS_VA - ELF_VA_TO_FOFF_DELTA)
             for t_i in range(6):
-                t_items = parse_shop_tier_table(elf, MULTI_SHOP_TIERS_VA + t_i * SHOP_TIER_BUF_SIZE)
+                t_items = parse_shop_tier_table(elf, ptrs[t_i])
                 expected_cnt = len({p.key for p in (res.shop_tiers[t_i] if t_i < 3 else res.extra_shop_waves[t_i - 3][2])})
                 assert len(t_items) == expected_cnt
                 parsed_shop_keys.update(t_items)
@@ -1408,9 +1417,22 @@ def test_v450_multi_wave_and_drip_shop_unlocks(db):
                 assert b3030[off + 4] == 1 and b3030[off + 5] == rec_i
                 assert struct.unpack_from("<I", b3030, off + 48)[0] == exp_m
 
-            # Verify BND 3009 mail slots 87..89 (waves) & 90..127 (drip)
+            # Verify BND 3009 detailed wave mails (45, 46, 87, 88, 89) & drip mails (90, 127)
             b3009 = piso.read_bnd(BND_MAIL_ID)
-            for rec_i in (87, 88, 89, 90, 127):
+            for rec_i, w_parts in (
+                (45, res.shop_tiers[1]),
+                (46, res.shop_tiers[2]),
+                (87, res.extra_shop_waves[0][2]),
+                (88, res.extra_shop_waves[1][2]),
+                (89, res.extra_shop_waves[2][2]),
+            ):
+                mo = rec_i * MAIL_RECORD_SIZE
+                subj = b3009[mo + 0x40: mo + 0x60].split(b"\x00", 1)[0].decode("ascii")
+                body = b3009[mo + 0x80: mo + MAIL_RECORD_SIZE].split(b"\x00", 1)[0].decode("ascii")
+                assert "New Parts" in subj and "Shop" in body
+                for wp in w_parts[:5]:
+                    assert wp.name in body, f"Missing {wp.name} in Wave rec {rec_i} mail!"
+            for rec_i in (90, 127):
                 mo = rec_i * MAIL_RECORD_SIZE
                 subj = b3009[mo + 0x40: mo + 0x60].split(b"\x00", 1)[0].decode("ascii")
                 body = b3009[mo + 0x80: mo + 0x200].split(b"\x00", 1)[0].decode("ascii")
@@ -1426,7 +1448,89 @@ def test_v450_multi_wave_and_drip_shop_unlocks(db):
             b3030_v = piso_v.read_bnd(BND_UNLOCK_ID)
             assert struct.unpack_from("<I", b3030_v, 90 * 0x40 + 48)[0] == 1
 
-    print("[PASS] v4.5.0 Multi-Wave Shop Tiers (5/6 waves relocated ELF) and Drip-Feed Unlocks (BND 3030/3009 slots 87..127) verified")
+    print("[PASS] v4.5.0 Multi-Wave Shop Tiers (5/6 waves pointer-table ELF) and Drip-Feed Unlocks (BND 3030/3009) verified")
+
+
+def test_v470_custom_shop_waves_and_mails(db):
+    for every, cnt, drip in ((1, 12, "off"), (2, 15, "off"), (5, 100, "off"), (3, 8, "every_2_missions")):
+        res = randomize_game(
+            db,
+            RandomizerConfig(
+                seed=f"V470_{every}_{cnt}_{drip}",
+                shop_curve="balanced",
+                shop_tier_pace="custom",
+                shop_unlock_every=every,
+                shop_unlock_count=cnt,
+                shop_drip_mode=drip,
+                starter_stash_count=3,
+            ),
+        )
+        all_keys = (
+            {p.key for p in res.starter_ac.equipped_parts}
+            | {p.key for p in res.starter_stash}
+            | {p.key for tier in res.shop_tiers for p in tier}
+            | {p.key for _wi, _wm, wp in res.extra_shop_waves for p in wp}
+            | {p.key for _ri, _dm, p in res.drip_shop_unlocks}
+            | {p.key for _s, p in res.unlock_3030_map}
+            | {np.key for _op, np in res.hidden_map}
+        )
+        assert len(all_keys) == 428, f"428 uniqueness failed for ({every}, {cnt}, {drip}): {len(all_keys)}"
+
+    # E2E ISO patch with 15 custom waves (every 2 missions, ~12 parts/wave)
+    cfg = RandomizerConfig(
+        seed="V470_CUSTOM_E2E",
+        shop_curve="balanced",
+        shop_tier_pace="custom",
+        shop_unlock_every=2,
+        shop_unlock_count=12,
+        weighted_tiers=True,
+    )
+    proj = ModProject(randomizer=cfg)
+    decoded = decode_project_code(encode_project_code(proj))
+    assert decoded.randomizer.shop_tier_pace == "custom"
+    assert decoded.randomizer.shop_unlock_every == 2
+    assert decoded.randomizer.shop_unlock_count == 12
+
+    cp = compile_project(db, decoded)
+    res = cp.result
+    total_waves = 2 + len(res.extra_shop_waves)  # Wave 1 + Wave 2 + extra waves
+    assert total_waves >= 10, f"Expected >=10 custom waves, got {total_waves}"
+    assert res.shop_wave_missions == (2, 4)
+
+    with tempfile.TemporaryDirectory() as td:
+        out_iso = os.path.join(td, "v470_custom_waves.iso")
+        final_iso, _sp = build_compiled_iso(ISO_PATH, out_iso, db, cp)
+        with SilentLineIso(final_iso) as piso:
+            elf = piso.read_elf()
+            num_tiers = 1 + total_waves  # Tier 0 + all waves
+            ptrs = struct.unpack_from(f"<{num_tiers}I", elf, MULTI_SHOP_TIERS_VA - ELF_VA_TO_FOFF_DELTA)
+            all_expected = [res.shop_tiers[0], res.shop_tiers[1], res.shop_tiers[2]] + [wp for _, _, wp in res.extra_shop_waves]
+            for ti, exp_parts in enumerate(all_expected):
+                parsed = parse_shop_tier_table(elf, ptrs[ti])
+                assert set(parsed) == {p.key for p in exp_parts}
+
+            b3030 = piso.read_bnd(BND_UNLOCK_ID)
+            b3009 = piso.read_bnd(BND_MAIL_ID)
+            wave_recs = [
+                (45, res.shop_wave_missions[0], res.shop_tiers[1]),
+                (46, res.shop_wave_missions[1], res.shop_tiers[2]),
+            ] + [(84 + ti, wm, wp) for ti, wm, wp in res.extra_shop_waves]
+            for rec_i, exp_m, w_parts in wave_recs:
+                off = rec_i * 0x40
+                assert struct.unpack_from("<I", b3030, off + 48)[0] == exp_m
+                mo = rec_i * MAIL_RECORD_SIZE
+                body = b3009[mo + 0x80: mo + MAIL_RECORD_SIZE].split(b"\x00", 1)[0].decode("ascii")
+                for wp in w_parts:
+                    assert wp.name in body, f"Part {wp.name} missing from BND 3009 slot {rec_i} mail body!"
+
+    huge_res = randomize_game(
+        db,
+        RandomizerConfig(seed="V470_HUGE", shop_curve="open", shop_tier_pace="custom", shop_unlock_every=10, shop_unlock_count=100),
+    )
+    if not huge_res.shop_tiers[2]:
+        assert huge_res.shop_wave_missions[1] == 0
+
+    print(f"[PASS] v4.7.0 Custom Shop Cadence & Batch Size ({total_waves} waves packed pointer table + detailed BND 3009 unlock mails) verified")
 
 
 def test_non_ac_enemy_editor(db):
@@ -1541,6 +1645,7 @@ def test_studio_http_api(db):
         assert "optionGuideModal" in html_page and "customCloneCard" in html_page
         assert "show-inline-help" in html_page and "checkUpdatesNow" in html_page
         assert "r_shop_drip_mode" in html_page
+        assert "r_shop_unlock_every" in html_page and "r_shop_unlock_count" in html_page
         assert "tab-nonac" in html_page and "nonAcInspectorBody" in html_page and "na_bw_en_def" in html_page
 
         upd = json.loads(urllib.request.urlopen(f"{base}/api/update-status").read().decode("utf-8"))
@@ -1548,7 +1653,7 @@ def test_studio_http_api(db):
 
         state = json.loads(urllib.request.urlopen(f"{base}/api/state").read().decode("utf-8"))
         assert "rags_to_raven" in state["options"]["mode_presets"]
-        assert len(state["options"]["shop_tier_paces"]) == 6
+        assert len(state["options"]["shop_tier_paces"]) == 7 and "custom" in state["options"]["shop_tier_paces"]
         assert len(state["options"]["shop_drip_modes"]) == 4
         assert len(state["options"]["ai_chaos_modes"]) == 6
         assert len(state["options"]["clone_army_modes"]) == 4 and "custom_clone" in state["options"]["clone_army_modes"]
@@ -1600,6 +1705,13 @@ def test_studio_http_api(db):
         st_na_rst = post_json("/api/reset-edits", {"scope": "non_ac"})
         assert st_na_rst["non_ac_edit_count"] == 0
 
+        st_cw = post_json("/api/project", {"patch": {"randomizer": {
+            "shop_tier_pace": "custom", "shop_unlock_every": 3, "shop_unlock_count": 15,
+        }}})
+        assert st_cw["project"]["randomizer"]["shop_tier_pace"] == "custom"
+        assert st_cw["project"]["randomizer"]["shop_unlock_every"] == 3
+        assert st_cw["project"]["randomizer"]["shop_unlock_count"] == 15
+
         st3 = post_json("/api/project", {"patch": {"mission_pay_overrides": {"1": 88000}}})
         assert st3["missions"][0]["eff_pay"] == 88000
 
@@ -1646,6 +1758,7 @@ if __name__ == "__main__":
     test_v430_experimental_ai_physics_clones_and_bonus(database)
     test_v440_custom_clone_army_and_ui(database)
     test_v450_multi_wave_and_drip_shop_unlocks(database)
+    test_v470_custom_shop_waves_and_mails(database)
     test_non_ac_enemy_editor(database)
     test_studio_http_api(database)
     print("\nALL BIGWHITE TESTS PASSED!")

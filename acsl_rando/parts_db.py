@@ -96,7 +96,7 @@ WEAPON_SHUFFLE_MODES: Tuple[str, ...] = ("off", "within_cat", "full_chaos")
 BALLISTICS_MODES: Tuple[str, ...] = ("off", "mild", "wild", "hitscan")
 PHYSICS_MODES: Tuple[str, ...] = ("vanilla", "for_answer_turbo", "heavy_armor", "rocket_tag", "low_en_drain")
 NAME_TAG_MODES: Tuple[str, ...] = ("off", "stat_grades", "mystery")
-SHOP_TIER_PACES: Tuple[str, ...] = ("vanilla", "fast", "instant", "waves_5", "waves_6", "waves_6_fast")
+SHOP_TIER_PACES: Tuple[str, ...] = ("vanilla", "fast", "instant", "waves_5", "waves_6", "waves_6_fast", "custom")
 SHOP_DRIP_MODES: Tuple[str, ...] = ("off", "every_mission", "every_2_missions", "double_drip")
 BND_ARENA_ROSTER_ID = 7000
 ARENA_BIO_BND_START = 7100
@@ -421,8 +421,8 @@ def parse_shop_tier_table(elf: bytes, tier_va: int) -> List[Tuple[int, int]]:
     return items
 
 
-def encode_shop_tier_table(part_keys: List[Tuple[int, int]]) -> bytes:
-    """Encode a list of (cat, pidx) into a 256-byte shop tier table."""
+def encode_packed_shop_tier_table(part_keys: List[Tuple[int, int]]) -> bytes:
+    """Encode (cat, pidx) pairs into a compact packed shop tier table (no 256B padding)."""
     by_cat: Dict[int, List[int]] = {c: [] for c in range(14)}
     for c, pidx in part_keys:
         by_cat[c].append(pidx)
@@ -432,10 +432,15 @@ def encode_shop_tier_table(part_keys: List[Tuple[int, int]]) -> bytes:
             out.append(pidx)
         out.append(0x00)
     out.extend(b"\xFF\xFF")
-    if len(out) > SHOP_TIER_BUF_SIZE:
-        raise ValueError(f"Shop tier table overflow: {len(out)} > {SHOP_TIER_BUF_SIZE} bytes")
-    out.extend(b"\x00" * (SHOP_TIER_BUF_SIZE - len(out)))
     return bytes(out)
+
+
+def encode_shop_tier_table(part_keys: List[Tuple[int, int]]) -> bytes:
+    """Encode a list of (cat, pidx) into a 256-byte shop tier table."""
+    packed = encode_packed_shop_tier_table(part_keys)
+    if len(packed) > SHOP_TIER_BUF_SIZE:
+        raise ValueError(f"Shop tier table overflow: {len(packed)} > {SHOP_TIER_BUF_SIZE} bytes")
+    return packed + b"\x00" * (SHOP_TIER_BUF_SIZE - len(packed))
 
 
 def load_database_from_iso(iso_path: str) -> GamePartsDatabase:
